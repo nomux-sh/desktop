@@ -78,6 +78,18 @@ mkdir -p ~/.local/bin
 ln -sf /Applications/nomux.app/Contents/MacOS/nomux ~/.local/bin/nomux
 ```
 
+### Updates
+
+The app asks GitHub for a newer release when it starts, then at most one time in 24 hours. The request is one HTTPS `GET` of the list of releases and sends no other data. A newer version shows a line below the main area with the version, a link to the release notes and the button **Update**. The menu item **nomux > Check for Updates...** asks at once.
+
+- macOS: **Update** tells what happens to your sessions ("All 7 sessions keep running."), then downloads the disk image of your architecture, checks its SHA-256 against `SHA256SUMS` of the release, replaces `nomux.app` where it is installed and starts the new version. If the new version does not start, the old one is put back. The new version starts without the first-run steps above: the app downloads the file, thus the file has no quarantine attribute, and the app never removes one.
+- Linux: **Update** opens the release page. Replace the archive by hand.
+- To stop the automatic check, add this line to the settings file (`~/Library/Application Support/sh.nomux.desktop/settings` on macOS, `~/.config/nomux-desktop/settings` on Linux). The app then makes no request.
+
+```
+updates.check = off
+```
+
 ### A daemon of a different version
 
 The client and the daemon agree on a protocol version when they connect. Version 0.1.0 has the core of nomux 0.5.0 with the query replies of the holder (a revision of `main` after the tag `v0.5.0`).

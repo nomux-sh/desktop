@@ -33,11 +33,12 @@ use crate::rename_dialog::RenameDialog;
 use crate::tab_bar::TabHandler;
 use crate::terminal_tab::TerminalTab;
 use crate::terminal_tabs::TerminalTabs;
+use crate::update::UpdateNotice;
 use crate::{
     About, ActivateLastTab, ActivateTab1, ActivateTab2, ActivateTab3, ActivateTab4, ActivateTab5,
-    ActivateTab6, ActivateTab7, ActivateTab8, AddProject, CloseTab, JumpToAttention, Minimize,
-    MoveTabLeft, MoveTabRight, NewSession, NewSessionInProject, NextTab, PreviousTab,
-    ToggleSidebar, Zoom, about,
+    ActivateTab6, ActivateTab7, ActivateTab8, AddProject, CheckForUpdates, CloseTab,
+    JumpToAttention, Minimize, MoveTabLeft, MoveTabRight, NewSession, NewSessionInProject, NextTab,
+    PreviousTab, ToggleSidebar, Zoom, about,
 };
 use crate::{settings, title_bar};
 
@@ -112,6 +113,7 @@ pub struct Workbench {
     on_choose: ClickHandler<MenuCommand>,
     on_dismiss: ClickHandler<()>,
     rename: Option<Entity<RenameDialog>>,
+    update_notice: Entity<UpdateNotice>,
     measurement: Option<Measurement>,
     _tasks: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -238,6 +240,7 @@ impl Workbench {
             on_choose,
             on_dismiss,
             rename: None,
+            update_notice: cx.new(|cx| UpdateNotice::new(theme, cx)),
             measurement,
             _tasks: vec![updates_task, ages_task],
             _subscriptions: subscriptions,
@@ -314,6 +317,9 @@ impl Workbench {
             window.focus(&self.focus, cx);
         }
         self.sync_selection();
+        let sessions = self.host.shown_sessions().count();
+        self.update_notice
+            .update(cx, |notice, _| notice.set_session_count(sessions));
         let tiles = rail::rail(&self.host, &self.selection);
         let content = sidebar::sidebar(
             &self.host,
@@ -379,6 +385,8 @@ impl Workbench {
         self.sidebar
             .update(cx, |sidebar, cx| sidebar.set_theme(theme, cx));
         self.tabs.set_theme(theme, cx);
+        self.update_notice
+            .update(cx, |notice, cx| notice.set_theme(theme, cx));
         cx.notify();
     }
 
@@ -605,6 +613,18 @@ impl Workbench {
         }
     }
 
+    /// The main area, and the line of the update below it.
+    fn main_column(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(div().flex_1().min_h_0().flex().child(self.main_area(cx)))
+            .child(self.update_notice.clone())
+    }
+
     fn main_area(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
         let content = self
@@ -771,7 +791,7 @@ fn is_dark(appearance: Appearance, system: WindowAppearance) -> bool {
     }
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| {
@@ -871,6 +891,11 @@ impl Render for Workbench {
             .on_action(cx.listener(|w, _: &ActivateTab7, window, cx| w.activate_tab(6, window, cx)))
             .on_action(cx.listener(|w, _: &ActivateTab8, window, cx| w.activate_tab(7, window, cx)))
             .on_action(cx.listener(|_, _: &About, window, cx| about::show(window, cx)))
+            .on_action(cx.listener(|workbench, _: &CheckForUpdates, window, cx| {
+                workbench
+                    .update_notice
+                    .update(cx, |notice, cx| notice.check_now(window, cx));
+            }))
             .on_action(cx.listener(|_, _: &Minimize, window, _| window.minimize_window()))
             .on_action(cx.listener(|_, _: &Zoom, window, _| window.zoom_window()))
             .on_action(cx.listener(|workbench, _: &AddProject, window, cx| {
@@ -895,7 +920,7 @@ impl Render for Workbench {
             .when(self.sidebar_visible, |root| {
                 root.child(self.sidebar_column())
             })
-            .child(self.main_area(cx))
+            .child(self.main_column(cx))
             .children(self.context_menu_element())
             .children(self.rename.clone())
     }

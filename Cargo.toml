@@ -38,6 +38,11 @@ nomux-core = { git = "https://github.com/nomux-sh/nomux", rev = "6c961bb0930f7cb
 nomux-term = { git = "https://github.com/nomux-sh/nomux", rev = "6c961bb0930f7cbf86e82658a7da69dd14f609d4" }
 # The design tokens and the shipped themes.
 nomux-theme = "=0.3.1"
+# The update check reads the JSON of the GitHub releases and the checksum of
+# the downloaded disk image. Both crates are in the dependency tree of
+# nomux-client already.
+serde_json = "1.0.154"
+sha2 = "0.11.2"
 # The runtime of the connection thread: nomux-client is async.
 tokio = { version = "1.54.1", default-features = false, features = ["rt", "sync", "macros"] }
 

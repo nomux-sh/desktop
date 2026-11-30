@@ -14,6 +14,8 @@
 //!   needs.
 //! - [`attention`]: the sessions that need the user, across all Projects.
 //! - [`notification`]: when a session earns a system notification.
+//! - [`update`]: which release is an update, when to check, and what the
+//!   update does to the sessions.
 //! - [`GlyphState`]: the state that a glyph shows, and its priority.
 //! - [`motion`]: when an animation may run, and the phase of a blinking
 //!   cursor.
@@ -31,7 +33,10 @@ pub mod rail;
 mod rail_labels;
 mod selection;
 pub mod sidebar;
+mod switch_lines;
 mod tabs;
+pub mod update;
+mod version;
 
 pub use age::format_age;
 pub use daemon_support::{DaemonSupport, MINIMUM_DAEMON_VERSION, daemon_support};
@@ -40,3 +45,4 @@ pub use host_state::{HostState, Reload, project_name};
 pub use line_editor::LineEditor;
 pub use selection::{ProjectView, Selection};
 pub use tabs::{TabItem, Tabs};
+pub use version::Version;
