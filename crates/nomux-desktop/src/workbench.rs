@@ -18,6 +18,7 @@ use gpui::{
 };
 use nomux_client::HostEvent;
 use nomux_desktop_model::attention::{attention, next_needing_you};
+use nomux_desktop_model::connection::Link;
 use nomux_desktop_model::menu::{MenuCommand, MenuEntry, MenuTarget};
 use nomux_desktop_model::motion::{MotionContext, working_step};
 use nomux_desktop_model::notification::{Notifier, Viewing};
@@ -29,6 +30,7 @@ use nomux_sidebar::{ClickHandler, ContextHandler, RailHandlers, RailView, Sideba
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::agent_onboarding::{AgentOnboarding, Changed as OnboardingChanged};
+use crate::card;
 use crate::host_connection::{HostConnection, HostRequest, HostUpdate};
 use crate::measure::Measurement;
 use crate::rename_dialog::RenameDialog;
@@ -71,6 +73,8 @@ struct MainArea {
     message: String,
     /// The version of a running daemon that is too old.
     outdated_daemon: Option<String>,
+    /// The reason the connection to the daemon is down, if it is.
+    connection_lost: Option<String>,
 }
 
 /// A context menu that the window shows.
@@ -107,6 +111,8 @@ pub struct Workbench {
     /// The version of a running daemon that is too old, until the user
     /// replaces it.
     outdated_daemon: Option<String>,
+    /// Whether the connection to the daemon is up.
+    link: Link,
     home: Option<PathBuf>,
     sidebar_visible: bool,
     /// The focus of the window when no terminal has it: the menu bar and
@@ -252,6 +258,7 @@ impl Workbench {
             created_session: None,
             failure: None,
             outdated_daemon: None,
+            link: Link::Up,
             home: std::env::var_os("HOME").map(PathBuf::from),
             sidebar_visible: true,
             focus,
@@ -478,10 +485,18 @@ impl Workbench {
                     .select_project(ProjectView::Project(id), &self.host);
             }
             HostUpdate::DaemonOutdated { running } => self.outdated_daemon = Some(running),
+            HostUpdate::ConnectionLost(reason) => self.set_link(Link::Down { reason }, cx),
+            HostUpdate::Connected => self.set_link(Link::Up, cx),
             HostUpdate::Failed(message) => self.report_failure(message, window, cx),
         }
         self.selection.reconcile(&self.host);
         self.refresh(window, cx);
+    }
+
+    /// Shows the connection as up or down, and tells the terminals.
+    fn set_link(&mut self, link: Link, cx: &mut Context<Self>) {
+        self.link = link;
+        self.tabs.set_link(&self.link, cx);
     }
 
     /// At the first list of the sessions: the tabs of the last run, else
@@ -662,10 +677,15 @@ impl Workbench {
             .failure
             .clone()
             .unwrap_or_else(|| format!("A new session starts a shell in {place}."));
+        let connection_lost = match &self.link {
+            Link::Up => None,
+            Link::Down { reason } => Some(reason.clone()),
+        };
         MainArea {
             tab,
             message,
             outdated_daemon: self.outdated_daemon.clone(),
+            connection_lost,
         }
     }
 
@@ -688,35 +708,46 @@ impl Workbench {
             .clone()
             .unwrap_or_else(|| self.main_area_content());
         if let Some(running) = &content.outdated_daemon {
-            return self.outdated_daemon_card(running, cx);
+            return card::page(theme, self.outdated_daemon_card(running, cx)).into_any_element();
         }
         let Some(tab) = self.tabs.active_terminal() else {
-            return self.empty_state(&content.message, cx);
+            return match &content.connection_lost {
+                Some(reason) => card::page(theme, self.connection_card(reason)).into_any_element(),
+                None => self.empty_state(&content.message, cx),
+            };
         };
         let bar_height = theme.metrics().control_height + theme.length(LengthToken::Space1) * 2.0;
-        div()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .flex()
-            .flex_col()
-            .border_l(theme.length(LengthToken::LineWidth))
-            .border_color(theme.color(ColorToken::LineDivider))
-            .bg(theme.color(ColorToken::TerminalBackground))
-            .child(
-                AnyView::from(self.tabs.bar().clone()).cached(
-                    StyleRefinement::default()
-                        .w_full()
-                        .h(bar_height)
-                        .flex_none(),
-                ),
-            )
-            .child(
-                div().flex_1().min_h_0().child(
+        let area =
+            div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .flex_col()
+                .border_l(theme.length(LengthToken::LineWidth))
+                .border_color(theme.color(ColorToken::LineDivider))
+                .bg(theme.color(ColorToken::TerminalBackground))
+                .child(
+                    AnyView::from(self.tabs.bar().clone()).cached(
+                        StyleRefinement::default()
+                            .w_full()
+                            .h(bar_height)
+                            .flex_none(),
+                    ),
+                )
+                .child(div().flex_1().min_h_0().child(
                     AnyView::from(tab.clone()).cached(StyleRefinement::default().size_full()),
-                ),
-            )
-            .into_any_element()
+                ));
+        match &content.connection_lost {
+            // The last screen stays under the dimming: the user sees what was
+            // there, and that the keys are not sent.
+            Some(reason) => area
+                .child(card::dimming(theme))
+                .child(card::layer(self.connection_card(reason)))
+                .into_any_element(),
+            None => area.into_any_element(),
+        }
     }
 
     /// Replaces the running daemon with the daemon of this app. The sessions
@@ -729,10 +760,7 @@ impl Workbench {
 
     /// The card that tells the user that the daemon is too old, and the
     /// button that replaces it.
-    fn outdated_daemon_card(&self, running: &str, cx: &mut Context<Self>) -> AnyElement {
-        let theme = &self.theme;
-        let font = theme.font(TextStyle::Title);
-        let meta = theme.font(TextStyle::Meta);
+    fn outdated_daemon_card(&self, running: &str, cx: &mut Context<Self>) -> impl IntoElement {
         let workbench = cx.entity().downgrade();
         let headline = format!("nomux daemon {running} is running");
         let detail = format!(
@@ -740,42 +768,32 @@ impl Workbench {
              Your sessions keep running.",
             nomux_desktop_model::MINIMUM_DAEMON_VERSION
         );
-        div()
-            .flex_1()
-            .h_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(theme.length(LengthToken::Space2))
-            .bg(theme.color(ColorToken::SurfaceBase))
-            .child(
-                div()
-                    .font_family(font.family)
-                    .font_weight(font.weight)
-                    .text_size(theme.font_size(TextStyle::Title))
-                    .text_color(theme.color(ColorToken::TextPrimary))
-                    .child(headline),
-            )
-            .child(
-                div()
-                    .max_w(theme.length(LengthToken::Space4) * 24.0)
-                    .font_family(meta.family)
-                    .text_size(theme.font_size(TextStyle::Meta))
-                    .text_color(theme.color(ColorToken::TextMuted))
-                    .text_center()
-                    .child(detail),
-            )
-            .child(
-                nomux_sidebar::button(theme, "Restart the daemon")
-                    .id("replace-daemon")
-                    .on_click(move |_, window, cx| {
-                        let _ = workbench.update(cx, |workbench, cx| {
-                            workbench.replace_daemon(window, cx);
-                        });
-                    }),
-            )
-            .into_any_element()
+        let action = nomux_sidebar::button(&self.theme, "Restart the daemon")
+            .id("replace-daemon")
+            .on_click(move |_, window, cx| {
+                let _ = workbench.update(cx, |workbench, cx| {
+                    workbench.replace_daemon(window, cx);
+                });
+            });
+        card::card(&self.theme, headline, detail, action)
+    }
+
+    /// The card that tells the user that the connection to the daemon is
+    /// lost, with the reason and the button that connects again now.
+    fn connection_card(&self, reason: &str) -> impl IntoElement {
+        let connection = self.connection.clone();
+        let detail = format!(
+            "{reason}. Keys are not sent while the connection is down. nomux tries again by itself."
+        );
+        let action = nomux_sidebar::button(&self.theme, "Connect again now")
+            .id("connect-again")
+            .on_click(move |_, _, _| connection.send(HostRequest::ConnectNow));
+        card::card(
+            &self.theme,
+            "The connection to the daemon is lost".to_owned(),
+            detail,
+            action,
+        )
     }
 
     fn empty_state(&self, message: &str, cx: &mut Context<Self>) -> AnyElement {

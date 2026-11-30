@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use gpui::{App, AppContext, Context, Entity, Focusable, Window};
+use nomux_desktop_model::connection::Link;
 use nomux_desktop_model::{HostState, Tabs};
 use nomux_desktop_theme::DesktopTheme;
 use nomux_sidebar::ContextHandler;
@@ -153,6 +154,13 @@ impl TerminalTabs {
         self.bar.update(cx, |bar, cx| bar.set_theme(theme, cx));
         for terminal in self.terminals.values() {
             terminal.update(cx, |terminal, cx| terminal.set_theme(&theme, cx));
+        }
+    }
+
+    /// Tells each terminal whether the connection to the daemon is up.
+    pub(crate) fn set_link(&self, link: &Link, cx: &mut App) {
+        for terminal in self.terminals.values() {
+            terminal.update(cx, |terminal, cx| terminal.set_link(link, cx));
         }
     }
 

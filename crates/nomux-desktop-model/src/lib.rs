@@ -10,6 +10,8 @@
 //! - [`Tabs`]: the open terminal tabs, the active one, and their saved
 //!   state.
 //! - [`menu`]: the choices of the context menus.
+//! - [`connection`]: whether the connection to the daemon is up, and when to
+//!   try again.
 //! - [`daemon_support`]: whether the running daemon has what the client
 //!   needs.
 //! - [`attention`]: the sessions that need the user, across all Projects.
@@ -25,6 +27,7 @@
 mod age;
 pub mod agent_onboarding;
 pub mod attention;
+pub mod connection;
 mod daemon_support;
 mod glyph_state;
 mod host_state;

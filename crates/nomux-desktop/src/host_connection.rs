@@ -7,15 +7,20 @@
 
 use std::path::{Path, PathBuf};
 use std::thread;
+use std::time::Duration;
 
 use nomux_client::{
-    AgentTree, Client, ClientError, ClientKind, EventType, Host, HostEvent, NewSession, Session,
-    Workspace,
+    AgentTree, Client, ClientError, ClientKind, Host, HostEvent, NewSession, Session, Workspace,
 };
-use nomux_desktop_model::{DaemonSupport, Reload, daemon_support};
+use nomux_desktop_model::Reload;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::time::{interval, sleep_until};
 
-use crate::attach::{self, AttachRequest};
+use crate::attach::AttachRequest;
+use crate::host_link::DaemonLink;
+
+/// The interval of the check of the clock, which finds a wake of the system.
+const WAKE_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
 /// The kind of client that the daemon sees.
 pub(crate) const KIND: ClientKind = ClientKind::Desktop;
@@ -63,6 +68,8 @@ pub enum HostRequest {
     /// client. The sessions continue: their holders do not end with the
     /// daemon.
     ReplaceDaemon,
+    /// Connect now, without the wait of the retry.
+    ConnectNow,
 }
 
 /// What the connection thread tells the UI.
@@ -87,7 +94,12 @@ pub enum HostUpdate {
         /// The version of the running daemon.
         running: String,
     },
-    /// A request or the connection failed, in English for the user.
+    /// The connection to the daemon dropped, or cannot be made. The reason is
+    /// in English for the user. The client tries again by itself.
+    ConnectionLost(String),
+    /// The connection to the daemon is up again, with the state loaded.
+    Connected,
+    /// A request failed, in English for the user.
     Failed(String),
 }
 
@@ -134,113 +146,71 @@ impl HostConnection {
 }
 
 async fn serve(mut requests: UnboundedReceiver<HostRequest>, updates: UnboundedSender<HostUpdate>) {
-    let report = |error: ClientError| {
-        let _ = updates.send(HostUpdate::Failed(failure_text(&error)));
-    };
     let host = match Host::local() {
         Ok(host) => host,
-        Err(error) => return report(error),
-    };
-    let mut control = match connect(&host, &updates).await {
-        Ok(control) => control,
-        Err(error) => return report(error),
-    };
-    while let Some(request) = requests.recv().await {
-        let result = match request {
-            HostRequest::Load(reload) => match control.as_mut() {
-                Some(control) => load(control, reload, &updates).await,
-                None => Ok(()),
-            },
-            HostRequest::CreateSession { directory } => match control.as_mut() {
-                Some(control) => create_session(control, directory, &updates).await,
-                None => Ok(()),
-            },
-            HostRequest::AddProject { directory, name } => match control.as_mut() {
-                Some(control) => add_project(control, &directory, &name, &updates).await,
-                None => Ok(()),
-            },
-            HostRequest::RemoveProject { id } => match control.as_mut() {
-                Some(control) => {
-                    let removed = control.remove_project(&id).await;
-                    reload_after_change(control, removed.map(drop), &updates).await
-                }
-                None => Ok(()),
-            },
-            HostRequest::RenameSession { id, name } => match control.as_mut() {
-                Some(control) => {
-                    let renamed = control.rename_session(&id, name.as_deref()).await;
-                    reload_after_change(control, renamed.map(drop), &updates).await
-                }
-                None => Ok(()),
-            },
-            HostRequest::KillSession { id } => match control.as_mut() {
-                Some(control) => {
-                    let killed = control.kill_session(&id).await;
-                    reload_after_change(control, killed, &updates).await
-                }
-                None => Ok(()),
-            },
-            HostRequest::Attach(request) => {
-                tokio::spawn(attach::run(host.clone(), request));
-                Ok(())
-            }
-            HostRequest::ReplaceDaemon => replace_daemon(&host, &mut control, &updates).await,
-        };
-        if let Err(error) = result {
-            report(error);
-        }
-    }
-}
-
-/// Connects to the daemon, starts it if none runs, and loads the state of
-/// the host. Returns `None` if the daemon is too old: the client then loads
-/// nothing and tells the UI.
-async fn connect(
-    host: &Host,
-    updates: &UnboundedSender<HostUpdate>,
-) -> Result<Option<Client>, ClientError> {
-    let mut control = host.client(KIND).await?;
-    // A daemon without the workspace request answers the first load with an
-    // error that says nothing to the user: ask for its version first.
-    if let DaemonSupport::Outdated { running } =
-        daemon_support(&control.host_info().await?.daemon_version)
-    {
-        let _ = updates.send(HostUpdate::DaemonOutdated { running });
-        return Ok(None);
-    }
-    load(&mut control, Reload::ALL, updates).await?;
-    match host.client(KIND).await {
-        Ok(client) => {
-            tokio::spawn(forward_events(client, updates.clone()));
-        }
         Err(error) => {
             let _ = updates.send(HostUpdate::Failed(failure_text(&error)));
+            return;
+        }
+    };
+    let (mut link, mut losses) = DaemonLink::new(host, updates);
+    let mut wake_checks = interval(WAKE_CHECK_INTERVAL);
+    loop {
+        tokio::select! {
+            request = requests.recv() => match request {
+                Some(request) => link.handle(request).await,
+                None => return,
+            },
+            Some(loss) = losses.recv() => link.lost(loss),
+            () = sleep_until(link.retry_at()), if link.is_down() => link.try_connect().await,
+            _ = wake_checks.tick() => link.check_wake().await,
         }
     }
-    Ok(Some(control))
 }
 
-/// Stops the running daemon and connects to a new one, which the client
-/// starts from its own `nomuxd`. No session ends: each session runs in its
-/// own holder, and the new daemon finds the holders again.
-async fn replace_daemon(
-    host: &Host,
-    control: &mut Option<Client>,
+/// Runs a request that needs the control connection of a connected link.
+pub(crate) async fn control_request(
+    control: &mut Client,
+    request: HostRequest,
     updates: &UnboundedSender<HostUpdate>,
 ) -> Result<(), ClientError> {
-    let stopped = match control.take() {
-        Some(client) => client,
-        None => host.client(KIND).await?,
-    };
-    stopped.stop_daemon().await?;
-    *control = connect(host, updates).await?;
-    Ok(())
+    match request {
+        HostRequest::Load(reload) => load(control, reload, updates).await,
+        HostRequest::CreateSession { directory } => {
+            create_session(control, directory, updates).await
+        }
+        HostRequest::AddProject { directory, name } => {
+            add_project(control, &directory, &name, updates).await
+        }
+        HostRequest::RemoveProject { id } => {
+            let removed = control.remove_project(&id).await;
+            reload_after_change(control, removed.map(drop), updates).await
+        }
+        HostRequest::RenameSession { id, name } => {
+            let renamed = control.rename_session(&id, name.as_deref()).await;
+            reload_after_change(control, renamed.map(drop), updates).await
+        }
+        HostRequest::KillSession { id } => {
+            let killed = control.kill_session(&id).await;
+            reload_after_change(control, killed, updates).await
+        }
+        HostRequest::Attach(_) | HostRequest::ReplaceDaemon | HostRequest::ConnectNow => Ok(()),
+    }
+}
+
+/// `true` if the error means that the connection to the daemon is gone: the
+/// link drops and tries again.
+pub(crate) fn requires_connection(error: &ClientError) -> bool {
+    matches!(
+        error,
+        ClientError::Connection(_) | ClientError::DaemonNotRunning
+    )
 }
 
 /// The text of a failure for the user. A daemon of an other version gets the
 /// command that stops it: the sessions continue without the daemon, and the
 /// next start of the client starts its own daemon.
-fn failure_text(error: &ClientError) -> String {
+pub(crate) fn failure_text(error: &ClientError) -> String {
     match error {
         ClientError::VersionIncompatible(_) => format!(
             "A daemon of an other nomux version runs: {error}. Stop it with `nomux daemon stop` \
@@ -250,7 +220,7 @@ fn failure_text(error: &ClientError) -> String {
     }
 }
 
-async fn load(
+pub(crate) async fn load(
     control: &mut Client,
     reload: Reload,
     updates: &UnboundedSender<HostUpdate>,
@@ -323,40 +293,4 @@ async fn reload_after_change(
 ) -> Result<(), ClientError> {
     load(control, Reload::ALL, updates).await?;
     result
-}
-
-/// Sends each event of the host to the UI until the daemon closes the
-/// connection.
-async fn forward_events(client: Client, updates: UnboundedSender<HostUpdate>) {
-    let types = [
-        EventType::AgentRunChanged,
-        EventType::AgentRunRemoved,
-        EventType::WorkspaceChanged,
-    ];
-    let mut events = match client.subscribe_events(0, &types).await {
-        Ok(events) => events,
-        Err(error) => {
-            let _ = updates.send(HostUpdate::Failed(error.to_string()));
-            return;
-        }
-    };
-    loop {
-        match events.next().await {
-            Ok(Some(event)) => {
-                if updates.send(HostUpdate::Event(event)).is_err() {
-                    return;
-                }
-            }
-            Ok(None) => {
-                let _ = updates.send(HostUpdate::Failed(
-                    "the daemon closed the connection".to_owned(),
-                ));
-                return;
-            }
-            Err(error) => {
-                let _ = updates.send(HostUpdate::Failed(error.to_string()));
-                return;
-            }
-        }
-    }
 }

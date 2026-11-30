@@ -197,3 +197,97 @@ fn a_replaced_daemon_keeps_the_sessions_and_their_processes() {
     // of the session did not end with the daemon.
     assert_eq!(after, before);
 }
+
+/// The first update of the connection that `matches` takes, waiting at most
+/// `within`. The list of the sessions that came before it is returned with it.
+fn next_update(
+    updates: &mut tokio::sync::mpsc::UnboundedReceiver<HostUpdate>,
+    within: Duration,
+    matches: impl Fn(&HostUpdate) -> bool,
+) -> Option<Vec<HostUpdate>> {
+    let deadline = Instant::now() + within;
+    let mut before = Vec::new();
+    while Instant::now() < deadline {
+        match updates.try_recv() {
+            Ok(update) if matches(&update) => {
+                before.push(update);
+                return Some(before);
+            }
+            Ok(update) => before.push(update),
+            Err(_) => std::thread::sleep(POLL),
+        }
+    }
+    None
+}
+
+/// The process identifier of the daemon of the temporary HOME.
+fn daemon_pid() -> u32 {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    runtime.block_on(async {
+        let host = nomux_client::Host::local().expect("the local host");
+        let mut client = host
+            .client(nomux_client::ClientKind::Desktop)
+            .await
+            .expect("the daemon answers");
+        client.host_info().await.expect("the host info").daemon_pid
+    })
+}
+
+#[test]
+#[ignore = "needs the nomux binaries on PATH"]
+fn a_killed_daemon_drops_the_link_and_the_client_connects_again() {
+    if std::env::var_os(IN_TEMPORARY_HOME).is_none() {
+        return run_in_temporary_home(
+            "a_killed_daemon_drops_the_link_and_the_client_connects_again",
+        );
+    }
+    nomux(&["new", "--", "sh", "-c", "exec cat"]);
+    let (_connection, mut updates) = HostConnection::start().expect("the connection thread starts");
+    let first = next_update(&mut updates, Duration::from_secs(20), |update| {
+        matches!(update, HostUpdate::Connected)
+    })
+    .expect("the client connects");
+    let first = sessions_in(&first);
+    let pid = daemon_pid();
+
+    let status = Command::new("kill")
+        .args(["-KILL", &pid.to_string()])
+        .status()
+        .expect("kill starts");
+    assert!(status.success(), "the daemon of the test is killed");
+    let lost = next_update(&mut updates, Duration::from_secs(3), |update| {
+        matches!(update, HostUpdate::ConnectionLost(_))
+    });
+    let connected = next_update(&mut updates, Duration::from_secs(30), |update| {
+        matches!(update, HostUpdate::Connected)
+    });
+    let after = connected.map(|before| sessions_in(&before));
+    nomux(&["daemon", "stop"]);
+
+    assert!(
+        lost.is_some(),
+        "the client reports the loss within 3 seconds"
+    );
+    assert_eq!(
+        after.as_deref(),
+        Some(first.as_slice()),
+        "the client lists the same session again"
+    );
+}
+
+/// The identifiers of the sessions of the last `Sessions` update in `updates`.
+fn sessions_in(updates: &[HostUpdate]) -> Vec<String> {
+    updates
+        .iter()
+        .rev()
+        .find_map(|update| match update {
+            HostUpdate::Sessions(sessions) => {
+                Some(sessions.iter().map(|session| session.id.clone()).collect())
+            }
+            _ => None,
+        })
+        .expect("the client loads the sessions before it connects")
+}
