@@ -12,6 +12,7 @@ use gpui::{
     Subscription, Task, UTF16Selection, Window, actions, div,
 };
 use nomux_client::AttachEnd;
+use nomux_desktop_model::connection::Link;
 use nomux_desktop_model::motion::{MotionContext, blink_phase};
 use nomux_desktop_theme::{ColorToken, DesktopTheme, DurationToken, LengthToken, TextStyle};
 use nomux_term::Size;
@@ -53,7 +54,8 @@ pub(crate) enum TabStatus {
     Attaching,
     /// The tab shows the session.
     Live,
-    /// The connection is lost; the attach connects again.
+    /// The connection is lost. The client connects again, then the tab
+    /// attaches again.
     ConnectionLost,
     /// The attach ended.
     Ended(AttachEnd),
@@ -80,6 +82,9 @@ pub struct TerminalTab {
     selecting: bool,
     marked_text: Option<String>,
     status: TabStatus,
+    /// `false` while the connection to the daemon is down: the tab attaches
+    /// again after the reconnect, and its keys are dropped.
+    accepts_input: bool,
     resize: Option<Task<()>>,
     /// `false` while another tab is active: the attach feeds the terminal,
     /// but the tab asks for no frame.
@@ -153,6 +158,7 @@ impl TerminalTab {
             selecting: false,
             marked_text: None,
             status: TabStatus::Attaching,
+            accepts_input: true,
             resize: None,
             visible: true,
             blink: CursorBlink {
@@ -208,9 +214,25 @@ impl TerminalTab {
     /// Attaches with `size` if the tab has no attach: a hidden tab has no
     /// layout of its own.
     pub fn ensure_attached(&mut self, size: Size, cx: &mut Context<Self>) {
-        if self.attach.is_none() {
+        if self.accepts_input && self.attach.is_none() {
             self.start_attach(size, cx);
         }
+    }
+
+    /// Follows the connection to the daemon. A lost connection ends the
+    /// attach, and the keys are dropped; the tab attaches again when the
+    /// connection is up, and shows the current screen from the redraw of the
+    /// daemon.
+    pub fn set_link(&mut self, link: &Link, cx: &mut Context<Self>) {
+        self.accepts_input = link.forwards_input();
+        // Dropping the input ends the attach. The session continues.
+        self.attach = None;
+        self.status = if self.accepts_input {
+            TabStatus::Attaching
+        } else {
+            TabStatus::ConnectionLost
+        };
+        cx.notify();
     }
 
     /// Takes the colours and fonts of a new theme.
@@ -224,7 +246,7 @@ impl TerminalTab {
     /// Sends bytes to the program of the session. Each input of the tab
     /// goes through this function.
     pub fn write(&mut self, bytes: Vec<u8>) {
-        if bytes.is_empty() {
+        if bytes.is_empty() || !self.accepts_input {
             return;
         }
         if let Some(measurement) = &self.measurement {
@@ -241,6 +263,9 @@ impl TerminalTab {
 
     /// Attaches, or gives the session a new size after the debounce time.
     fn follow_layout(&mut self, cx: &mut Context<Self>) {
+        if !self.accepts_input {
+            return;
+        }
         let layout = self.caches.layout.get();
         // No layout yet: the element renders the view again after the first.
         let Some(size) = Size::new(layout.rows, layout.columns) else {
@@ -543,6 +568,9 @@ impl TerminalTab {
     }
 
     fn status_text(&self) -> Option<String> {
+        if !self.accepts_input {
+            return None;
+        }
         match &self.status {
             TabStatus::Attaching | TabStatus::Live => None,
             TabStatus::ConnectionLost => {

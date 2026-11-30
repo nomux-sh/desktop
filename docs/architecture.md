@@ -91,6 +91,14 @@ A daemon that runs from an earlier install can be older than the client needs. T
 
 The button sends `HostRequest::ReplaceDaemon`. The connection thread stops the daemon (`Client::stop_daemon`), starts the `nomuxd` of this app (`Host::client` starts the daemon that is next to the client binary), and loads the host. No session ends: each session runs in its own holder, and the new daemon finds the holders again. The smoke test `a_replaced_daemon_keeps_the_sessions_and_their_processes` checks that the session list and the process identifiers are the same after the replacement.
 
+## A lost connection
+
+`DaemonLink` (`host_link.rs`) owns the control connection of the connection thread. A failed control call, the end of the event connection, or a failed test after a wake of the system makes the link down: the thread sends `HostUpdate::ConnectionLost` with the reason. The link tries again after 1, 2 and 5 seconds, then every 10 seconds (`RetryBackoff`); each try starts the daemon if none runs, as at the start. A successful try sends `HostUpdate::Connected`. The button "Connect again now" sends `HostRequest::ConnectNow`.
+
+The wake of the system is found by the clock: the thread checks it each second, and a gap longer than `WAKE_GAP` (5 seconds) tests the connection at once (`slept`).
+
+While the link is down, the window keeps the last screen under a dimming, and the card of `card.rs` says the reason and that keys are not sent. The terminals drop the attach and the keys (`TerminalTab::set_link`). After `Connected`, each terminal attaches again, and shows the current screen from the redraw of the daemon. The tabs and the selection stay.
+
 ## Menus and dialogs
 
 - **Menu bar.** `app_menu.rs` installs the menus of macOS with `App::set_menus`: nomux (About, Settings..., Hide, Quit), File, Edit, View, Window and Help. Each item is an action. The menu shows the keys of the bindings that exist when it is installed, thus `bind_keys` runs first. GPUI disables an item when no element in the focus path handles its action: Copy and Select All are active when a terminal has the focus. Linux has the same actions and keys (Ctrl-Shift-Q quits), and no menu bar.
