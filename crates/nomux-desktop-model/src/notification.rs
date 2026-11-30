@@ -25,6 +25,7 @@ use nomux_client::{AgentRun, AgentState, EventBody, HostEvent, NeedsYouKind, Sta
 
 use crate::host_state::HostState;
 use crate::sidebar::session_name;
+use crate::switch_lines::switches;
 
 /// Why a notification is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -61,16 +62,8 @@ impl NotificationSettings {
     #[must_use]
     pub fn from_text(text: &str) -> Self {
         let mut settings = Self::default();
-        for line in text.lines() {
-            let Some((key, value)) = line.split_once('=') else {
-                continue;
-            };
-            let value = match value.trim() {
-                "on" => true,
-                "off" => false,
-                _ => continue,
-            };
-            match key.trim() {
+        for (key, value) in switches(text) {
+            match key {
                 "notify.needs-you" => settings.needs_you = value,
                 "notify.done" => settings.done = value,
                 _ => {}

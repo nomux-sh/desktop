@@ -9,6 +9,8 @@
 //!   pixels instead of 1280x800.
 //! - `--measure <file>`: runs the measurement mode and writes its report
 //!   to the file. `measure.rs` describes the scenario.
+//! - `--update-started <file>`: for the app that an update starts. It
+//!   writes its version to the file when its window has painted.
 //! - `--capture <file>`: only in a build with the feature `frame-capture`.
 //!   Writes the first frame with the text of a session to a PNG file and
 //!   ends. `capture.rs` describes it.
@@ -28,6 +30,7 @@ struct Options {
     reduce_motion: bool,
     window_size: (f32, f32),
     measure: Option<PathBuf>,
+    update_started: Option<PathBuf>,
     #[cfg(feature = "frame-capture")]
     capture: Option<PathBuf>,
     #[cfg(feature = "frame-capture")]
@@ -40,6 +43,7 @@ fn parse_options() -> Result<Options, String> {
         reduce_motion: false,
         window_size: nomux_desktop::WINDOW_SIZE,
         measure: None,
+        update_started: None,
         #[cfg(feature = "frame-capture")]
         capture: None,
         #[cfg(feature = "frame-capture")]
@@ -66,6 +70,10 @@ fn parse_options() -> Result<Options, String> {
             "--measure" => {
                 let path = arguments.next().ok_or("--measure needs a file")?;
                 options.measure = Some(PathBuf::from(path));
+            }
+            nomux_desktop::STARTED_OPTION => {
+                let path = arguments.next().ok_or("--update-started needs a file")?;
+                options.update_started = Some(PathBuf::from(path));
             }
             #[cfg(feature = "frame-capture")]
             "--capture" => {
@@ -138,6 +146,11 @@ fn main() -> ExitCode {
             cx.set_reduce_motion(true);
         } else {
             nomux_desktop::reduced_motion::follow_system(handle, cx);
+        }
+        if let Some(file) = options.update_started.clone() {
+            let _ = handle.update(cx, |_, window, _| {
+                nomux_desktop::confirm_start(file, window)
+            });
         }
         #[cfg(feature = "frame-capture")]
         if let Some(file) = options.capture.clone() {

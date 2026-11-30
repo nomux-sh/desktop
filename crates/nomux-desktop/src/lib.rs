@@ -24,6 +24,7 @@ mod tab_state;
 mod terminal_tab;
 mod terminal_tabs;
 mod title_bar;
+mod update;
 mod workbench;
 
 use gpui::{
@@ -35,6 +36,7 @@ pub use app_menu::install_menus;
 pub use host_connection::{HostConnection, HostRequest, HostUpdate};
 use nomux_desktop_theme::DesktopTheme;
 pub use terminal_tab::{Copy, Paste, SelectAll, TerminalTab};
+pub use update::{STARTED_OPTION, confirm_start};
 pub use workbench::{Appearance, Workbench};
 
 use crate::measure::Measurement;
@@ -49,6 +51,8 @@ actions!(
         Quit,
         /// Shows the version of the application.
         About,
+        /// Asks for a newer version of the application and tells the result.
+        CheckForUpdates,
         /// Shows the configuration file of nomux in the file manager.
         OpenSettings,
         /// Hides the application.

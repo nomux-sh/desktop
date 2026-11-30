@@ -19,6 +19,8 @@ nomux-desktop-theme.workspace = true
 nomux-sidebar.workspace = true
 nomux-term.workspace = true
 nomux-term-view.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
 tokio.workspace = true
 
 [features]

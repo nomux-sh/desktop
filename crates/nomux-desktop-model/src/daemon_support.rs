@@ -1,5 +1,7 @@
 //! Which daemons the client can work with.
 
+use crate::version::Version;
+
 /// The oldest daemon that has the workspace request, which the client sends
 /// first. The release 0.5.0 of nomux added it.
 pub const MINIMUM_DAEMON_VERSION: &str = "0.5.0";
@@ -23,25 +25,15 @@ pub enum DaemonSupport {
 /// read.
 #[must_use]
 pub fn daemon_support(running: &str) -> DaemonSupport {
-    match (parse(running), parse(MINIMUM_DAEMON_VERSION)) {
-        (Some(running_numbers), Some(minimum)) if running_numbers < minimum => {
+    match (
+        Version::parse(running),
+        Version::parse(MINIMUM_DAEMON_VERSION),
+    ) {
+        (Some(running_version), Some(minimum)) if running_version < minimum => {
             DaemonSupport::Outdated {
                 running: running.trim().trim_start_matches('v').to_owned(),
             }
         }
         _ => DaemonSupport::Supported,
     }
-}
-
-fn parse(version: &str) -> Option<(u64, u64, u64)> {
-    let core = version
-        .trim()
-        .trim_start_matches('v')
-        .split(['-', '+'])
-        .next()?;
-    let mut numbers = core.split('.');
-    let major = numbers.next()?.parse().ok()?;
-    let minor = numbers.next()?.parse().ok()?;
-    let patch = numbers.next()?.parse().ok()?;
-    numbers.next().is_none().then_some((major, minor, patch))
 }

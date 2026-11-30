@@ -7,8 +7,9 @@
 use gpui::{App, Menu, MenuItem, OsAction};
 
 use crate::{
-    About, AddProject, CloseTab, Copy, Hide, Minimize, NewSession, NewSessionInProject, NextTab,
-    OpenDocumentation, OpenSettings, Paste, PreviousTab, Quit, SelectAll, ToggleSidebar, Zoom,
+    About, AddProject, CheckForUpdates, CloseTab, Copy, Hide, Minimize, NewSession,
+    NewSessionInProject, NextTab, OpenDocumentation, OpenSettings, Paste, PreviousTab, Quit,
+    SelectAll, ToggleSidebar, Zoom,
 };
 
 /// The address of the documentation.
@@ -29,6 +30,7 @@ fn menus() -> Vec<Menu> {
     vec![
         Menu::new("nomux").items([
             MenuItem::action("About nomux", About),
+            MenuItem::action("Check for Updates...", CheckForUpdates),
             MenuItem::separator(),
             MenuItem::action("Settings...", OpenSettings),
             MenuItem::separator(),
