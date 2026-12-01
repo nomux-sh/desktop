@@ -299,9 +299,7 @@ impl Setup {
             Some('-') if !line.starts_with("---") => ColorToken::StateError,
             _ => ColorToken::TextSecondary,
         };
-        self.text(TextStyle::Code, color)
-            .whitespace_nowrap()
-            .child(line.to_owned())
+        self.text(TextStyle::Code, color).child(line.to_owned())
     }
 
     fn failure(&self, message: &str, cx: &mut Context<Self>) -> AnyElement {
