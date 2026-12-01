@@ -12,10 +12,10 @@ use nomux_client::{
 };
 
 use crate::age::format_age;
-use crate::agent_onboarding::agent_tool;
 use crate::attention::attention;
 use crate::glyph_state::GlyphState;
 use crate::host_state::HostState;
+use crate::onboarding::agent_tool;
 use crate::selection::{ProjectView, Selection};
 use crate::tabs::Tabs;
 use crate::tree;

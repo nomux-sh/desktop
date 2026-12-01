@@ -9,7 +9,6 @@
 //! - [`open_window`]: opens the window, as the binary does.
 
 mod about;
-mod agent_onboarding;
 mod app_menu;
 mod attach;
 #[cfg(feature = "frame-capture")]
@@ -19,6 +18,7 @@ pub mod fonts;
 mod host_connection;
 mod host_link;
 pub mod measure;
+mod onboarding;
 pub mod reduced_motion;
 mod rename_dialog;
 mod settings;

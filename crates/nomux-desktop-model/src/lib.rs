@@ -19,8 +19,9 @@
 //! - [`notification`]: when a session earns a system notification.
 //! - [`update`]: which release is an update, when to check, and what the
 //!   update does to the sessions.
-//! - [`agent_onboarding`]: the agent tools that the client offers to set
-//!   up, and the steps of the setup.
+//! - [`onboarding`]: what the client offers to set up (the status of the
+//!   agent tools, the worktrees of the Projects), and the steps of the
+//!   setup.
 //! - [`appearance`] and [`settings_file`]: the choice of the theme, and the
 //!   lines of the settings file.
 //! - [`GlyphState`]: the state that a glyph shows, and its priority.
@@ -28,7 +29,6 @@
 //!   cursor.
 
 mod age;
-pub mod agent_onboarding;
 pub mod appearance;
 pub mod attention;
 pub mod connection;
@@ -39,6 +39,7 @@ mod line_editor;
 pub mod menu;
 pub mod motion;
 pub mod notification;
+pub mod onboarding;
 pub mod rail;
 mod rail_labels;
 mod selection;

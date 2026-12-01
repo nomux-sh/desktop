@@ -135,17 +135,30 @@ The list at the top of the sidebar shows the sessions of all Projects that need 
 
 Ctrl-J is a line feed for the program in a terminal, thus Linux uses Ctrl-Shift-J.
 
-## Agent onboarding
+## Onboarding
 
-`nomux-desktop-model::agent_onboarding` has the list of agent tools (`AGENT_TOOLS`, one entry for each tool), what the client found about each (`ToolFacts`), the saved "Not now" (`Dismissed`) and the steps (`Flow`): introduction, work, review of the change, failure. The window shows a quiet line "Show Claude Code status" for a tool that is found and not set up; the sidebar model gives a row the hint `status_off` when its session runs the program of such a tool without a status report.
+There are two setups: the status of an agent tool, and the worktrees of the Projects. They share one model (`Onboarding`), one set of saved choices (`Choices`), one set of steps (`Flow`: introduction, work, review of the change, failure), one dialog and one thread.
 
-`nomux-desktop/src/agent_onboarding` has the view and a thread of its own, with its own connection to the daemon: `HostConnection` does not know the setup. The thread:
+### Agent status
+
+`nomux-desktop-model::onboarding` has the list of agent tools (`AGENT_TOOLS`, one entry for each tool), what the client found about each (`ToolFacts`), the saved "Not now" (`Choices`) and the steps (`Flow`). The window shows a quiet line "Show Claude Code status" for a tool that is found and not set up; the sidebar model gives a row the hint `status_off` when its session runs the program of such a tool without a status report.
+
+`nomux-desktop/src/onboarding` has the view and a thread of its own, with its own connection to the daemon: `HostConnection` does not know the setup. The thread:
 
 - finds the program in the `PATH` and in a short list of usual directories (a window started from the desktop has a short `PATH`), asks the host for the extensions and for the plan of the hooks, and reports `ToolFacts`;
 - installs the adapter from the package in the app (`extensions/<package>` next to the binary, or `Contents/Resources/extensions` in `nomux.app`) with the permissions of its manifest, and refuses a package that asks for a directory, a program or the network;
 - asks the adapter for the install plan and builds the change with `plan_hook_install`. It keeps the change and shows its diff. Apply writes that change, thus the file gets what the user read. Nothing is written to the settings file of the tool before Apply.
 
-`tools/package/bundled-extensions.txt` pins the adapter archives by version and SHA-256; `tools/package/fetch-extensions.sh` downloads and checks them when the app or the Linux archive is built.
+### Worktrees
+
+The daemon lists the worktrees of a Project only if the `nomux.git` extension is there (0.2.0 or later) and the folder of the Project is in its granted folders. The window shows a quiet line "Show worktrees" for a Project whose folder has a `.git` entry (the client runs no `git`) when the host has no such extension, and "Show worktrees of <name>" for a Project outside the granted folders. "Not now" is saved: one key for the first line, one key for each folder of the second.
+
+- The introduction says what is installed. The review shows each permission that the extension gets: each folder, the programs, the network and the host services. The folders are the folders that the host granted before, and the folders of the Projects.
+- Apply removes an installed extension and installs the package of the app with exactly these permissions: the host has no call that changes the grants of an installed extension. Thus a new folder and a new version are one step. The removal and the installation are two calls: if the installation fails, the host has no git extension, and the dialog says the reason.
+- The review has "Also for Projects that I add later". If the user ticks it, the folder of a Project that the user adds later is granted at once, with no dialog, and the choice is saved with Apply. If not, the line "Show worktrees of <name>" shows for that Project.
+- After Apply the window loads the worktrees again: the rows show with no restart.
+
+`tools/package/bundled-extensions.txt` pins the extension archives by version and SHA-256; `tools/package/fetch-extensions.sh` downloads and checks them when the app or the Linux archive is built.
 
 ## Notifications
 

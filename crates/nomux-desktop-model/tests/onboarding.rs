@@ -1,18 +1,19 @@
-//! The offer, the steps of the setup, the saved "Not now", and the hint on a
-//! row.
+//! The offer of the agent status, the steps of the setup, the saved "Not now",
+//! and the hint on a row.
 
 mod sample;
 
 use nomux_client::{AgentState, SessionState, Sourced, StatusSource};
-use nomux_desktop_model::agent_onboarding::{
-    AGENT_TOOLS, Dismissed, Flow, HooksFact, Onboarding, ToolFacts, ToolStatus, agent_tool,
+use nomux_desktop_model::onboarding::{
+    AGENT_TOOLS, AgentTool, Choices, Flow, HooksFact, Offer, Onboarding, Subject, ToolFacts,
+    ToolStatus, agent_tool,
 };
 use nomux_desktop_model::sidebar::sidebar_with_unset_tools;
 use nomux_desktop_model::{Selection, Tabs};
 
 const CLAUDE: &str = "claude";
 
-fn claude() -> &'static nomux_desktop_model::agent_onboarding::AgentTool {
+fn claude() -> &'static AgentTool {
     agent_tool(CLAUDE).expect("claude is a known tool")
 }
 
@@ -38,9 +39,18 @@ fn the_offer_needs_a_found_tool_that_is_not_set_up() {
     let set_up = facts(true, true, Some(HooksFact::Installed));
     let not_found = facts(false, false, None);
 
-    assert_eq!(onboarding_with(missing).offer(), Some(claude()));
-    assert_eq!(onboarding_with(hooks_missing).offer(), Some(claude()));
-    assert_eq!(onboarding_with(hooks_different).offer(), Some(claude()));
+    assert_eq!(
+        onboarding_with(missing).offer(),
+        Some(Offer::Agent(claude()))
+    );
+    assert_eq!(
+        onboarding_with(hooks_missing).offer(),
+        Some(Offer::Agent(claude()))
+    );
+    assert_eq!(
+        onboarding_with(hooks_different).offer(),
+        Some(Offer::Agent(claude()))
+    );
     assert_eq!(onboarding_with(set_up).offer(), None);
     assert_eq!(onboarding_with(not_found).offer(), None);
     assert_eq!(Onboarding::default().offer(), None);
@@ -53,15 +63,15 @@ fn not_now_hides_the_offer_and_the_choice_survives_a_restart() {
     assert_eq!(onboarding.offer(), None);
     assert_eq!(onboarding.not_now(claude()), None, "saved only once");
 
-    let mut restarted = Onboarding::new(Dismissed::from_text(&saved));
+    let mut restarted = Onboarding::new(Choices::from_text(&saved));
     restarted.set_facts(claude(), facts(true, false, None));
     assert_eq!(restarted.offer(), None);
 }
 
 #[test]
-fn a_saved_choice_for_an_unknown_tool_is_dropped() {
-    let dismissed = Dismissed::from_text("claude\nnot-a-tool\n\n");
-    assert_eq!(dismissed.to_text(), "claude\n");
+fn a_saved_choice_keeps_each_line_and_drops_the_empty_ones() {
+    let choices = Choices::from_text("claude\ngit:/home/user/acme\n\n");
+    assert_eq!(choices.to_text(), "claude\ngit:/home/user/acme\n");
 }
 
 #[test]
@@ -77,7 +87,11 @@ fn the_status_for_the_settings_window_follows_the_facts_and_not_now() {
     let saved = onboarding.undo_not_now(claude()).expect("a saved choice");
     assert_eq!(saved, "");
     assert_eq!(onboarding.status(claude()), ToolStatus::NotSetUp);
-    assert_eq!(onboarding.offer(), Some(claude()), "the offer comes back");
+    assert_eq!(
+        onboarding.offer(),
+        Some(Offer::Agent(claude())),
+        "the offer comes back"
+    );
     assert_eq!(onboarding.undo_not_now(claude()), None);
 
     onboarding.not_now(claude());
@@ -106,18 +120,18 @@ fn the_setup_goes_from_the_introduction_to_apply_and_nothing_skips_a_step() {
     assert_eq!(onboarding.confirm(), None, "nothing to confirm");
 
     onboarding.open(CLAUDE);
-    assert_eq!(onboarding.flow(), &Flow::Intro(claude()));
+    assert_eq!(onboarding.flow(), &Flow::Intro(Subject::Agent(claude())));
     assert_eq!(onboarding.offer(), None, "no offer while a setup runs");
     assert_eq!(onboarding.apply(), None, "the introduction has no change");
 
-    assert_eq!(onboarding.confirm(), Some(claude()));
-    assert_eq!(onboarding.flow(), &Flow::Working(claude()));
+    assert_eq!(onboarding.confirm(), Some(Subject::Agent(claude())));
+    assert_eq!(onboarding.flow(), &Flow::Working(Subject::Agent(claude())));
     assert_eq!(onboarding.apply(), None, "no change is planned yet");
 
     onboarding.review("settings.json".to_owned(), "+hook".to_owned());
     assert!(matches!(onboarding.flow(), Flow::Review(_)));
-    assert_eq!(onboarding.apply(), Some(claude()));
-    assert_eq!(onboarding.flow(), &Flow::Working(claude()));
+    assert_eq!(onboarding.apply(), Some(Subject::Agent(claude())));
+    assert_eq!(onboarding.flow(), &Flow::Working(Subject::Agent(claude())));
 
     onboarding.finish();
     assert_eq!(onboarding.flow(), &Flow::Idle);
@@ -129,7 +143,7 @@ fn cancel_closes_a_step_and_keeps_the_offer() {
     onboarding.open(CLAUDE);
     onboarding.cancel();
     assert_eq!(onboarding.flow(), &Flow::Idle);
-    assert_eq!(onboarding.offer(), Some(claude()));
+    assert_eq!(onboarding.offer(), Some(Offer::Agent(claude())));
 }
 
 #[test]
@@ -138,7 +152,7 @@ fn a_step_that_runs_cannot_be_cancelled_and_a_failure_can_be_closed() {
     onboarding.open(CLAUDE);
     onboarding.confirm();
     onboarding.cancel();
-    assert_eq!(onboarding.flow(), &Flow::Working(claude()));
+    assert_eq!(onboarding.flow(), &Flow::Working(Subject::Agent(claude())));
 
     onboarding.fail("no".to_owned());
     assert!(matches!(onboarding.flow(), Flow::Failed { .. }));

@@ -16,7 +16,7 @@ use nomux_desktop_model::notification::NotificationSettings;
 use nomux_desktop_model::update::UpdateSettings;
 use nomux_desktop_theme::DesktopTheme;
 
-use crate::agent_onboarding::AgentOnboarding;
+use crate::onboarding::Setup;
 use crate::settings;
 
 /// What the window asks the workbench to do.
@@ -51,7 +51,7 @@ impl Values {
 pub(crate) struct SettingsWindow {
     theme: DesktopTheme,
     values: Values,
-    onboarding: Entity<AgentOnboarding>,
+    onboarding: Entity<Setup>,
     /// The reason that the last write failed.
     failure: Option<String>,
     _onboarding_changes: Subscription,
@@ -63,7 +63,7 @@ impl SettingsWindow {
     /// The window content with the values that the file has now.
     pub(crate) fn new(
         theme: DesktopTheme,
-        onboarding: Entity<AgentOnboarding>,
+        onboarding: Entity<Setup>,
         cx: &mut Context<Self>,
     ) -> Self {
         let changes = cx.observe(&onboarding, |_, _, cx| cx.notify());

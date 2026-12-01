@@ -17,7 +17,7 @@ use gpui::{
     IntoElement, ParentElement, Pixels, Point, Render, StatefulInteractiveElement, StyleRefinement,
     Styled, Subscription, SystemNotification, Task, Window, WindowAppearance, div,
 };
-use nomux_client::HostEvent;
+use nomux_client::{EventBody, HostEvent};
 use nomux_desktop_model::appearance::Appearance;
 use nomux_desktop_model::attention::{attention, next_needing_you};
 use nomux_desktop_model::connection::Link;
@@ -26,15 +26,15 @@ use nomux_desktop_model::motion::{MotionContext, working_step};
 use nomux_desktop_model::notification::{Notifier, Viewing};
 use nomux_desktop_model::rail::TileTarget;
 use nomux_desktop_model::sidebar::sidebar_with_unset_tools;
-use nomux_desktop_model::{HostState, ProjectView, Selection, rail};
+use nomux_desktop_model::{HostState, ProjectView, Reload, Selection, rail};
 use nomux_desktop_theme::{ColorToken, DesktopTheme, DurationToken, LengthToken, TextStyle};
 use nomux_sidebar::{ClickHandler, ContextHandler, RailHandlers, RailView, SidebarView};
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use crate::agent_onboarding::{AgentOnboarding, Changed as OnboardingChanged};
 use crate::card;
 use crate::host_connection::{HostConnection, HostRequest, HostUpdate};
 use crate::measure::Measurement;
+use crate::onboarding::{Changed as OnboardingChanged, Setup};
 use crate::rename_dialog::RenameDialog;
 use crate::tab_bar::TabHandler;
 use crate::terminal_tab::TerminalTab;
@@ -88,7 +88,7 @@ pub struct Workbench {
     notifier: Notifier,
     rail: Entity<RailView>,
     sidebar: Entity<SidebarView>,
-    onboarding: Entity<AgentOnboarding>,
+    onboarding: Entity<Setup>,
     tabs: TerminalTabs,
     /// `true` while the window shows the title bar line of a transparent
     /// title bar.
@@ -156,7 +156,7 @@ impl Workbench {
                 }
             }
         });
-        let onboarding = cx.new(|cx| AgentOnboarding::new(theme_of(appearance, window), cx));
+        let onboarding = cx.new(|cx| Setup::new(theme_of(appearance, window), cx));
         let subscriptions = vec![
             cx.subscribe_in(
                 &onboarding,
@@ -287,6 +287,12 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         self.refresh(window, cx);
+        if event.worktrees_changed {
+            self.connection.send(HostRequest::Load(Reload {
+                worktrees: true,
+                ..Reload::default()
+            }));
+        }
         if event.dialog_closed {
             let focus = self
                 .tabs
@@ -459,7 +465,10 @@ impl Workbench {
 
     fn apply(&mut self, update: HostUpdate, window: &mut Window, cx: &mut Context<Self>) {
         match update {
-            HostUpdate::Workspace(workspace) => self.host.set_workspace(workspace),
+            HostUpdate::Workspace(workspace) => {
+                self.host.set_workspace(workspace);
+                self.onboarding.read(cx).check_again();
+            }
             HostUpdate::Sessions(sessions) => {
                 self.host.set_sessions(sessions);
                 if !self.loaded {
@@ -481,6 +490,9 @@ impl Workbench {
             HostUpdate::Worktrees(worktrees) => self.host.set_worktrees(worktrees),
             HostUpdate::Event(event) => {
                 let reload = self.host.apply_event(&event);
+                if matches!(event.body, EventBody::WorkspaceChanged { .. }) {
+                    self.onboarding.read(cx).check_again();
+                }
                 self.notify(&event, window, cx);
                 if !reload.is_empty() {
                     self.connection.send(HostRequest::Load(reload));

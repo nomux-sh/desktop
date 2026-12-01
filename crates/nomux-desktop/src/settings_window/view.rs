@@ -6,9 +6,9 @@ use gpui::{
     AnyElement, App, Context, Div, ElementId, InteractiveElement, IntoElement, ParentElement,
     Render, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div,
 };
-use nomux_desktop_model::agent_onboarding::{AGENT_TOOLS, AgentTool, ToolStatus};
 use nomux_desktop_model::appearance::Appearance;
 use nomux_desktop_model::notification::NotificationSettings;
+use nomux_desktop_model::onboarding::{AGENT_TOOLS, AgentTool, ToolStatus};
 use nomux_desktop_model::settings_file::switch_value;
 use nomux_desktop_model::update::UpdateSettings;
 use nomux_desktop_theme::{ColorToken, LengthToken, TextStyle};
