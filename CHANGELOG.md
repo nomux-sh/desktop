@@ -8,6 +8,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [git-cliff](https://git-cliff.org) writes this file from the commit subjects.
 To see the changes that are not in a version, run `git cliff --unreleased`.
 
+## [0.1.3] - 2026-12-01
+
+### Added
+
+- Work with the sessions of remote hosts reached through SSH
+- Show remote hosts by name and as tiles in the rail
+- Show the number of changed files in the worktree row
+- Probe a remote host and ask before an install or an update
+- Trust an unknown host key from its card after a confirmation
+
+### Fixed
+
+- Grant the folders of the worktrees that are outside the Project
+- Dim the rail and the sidebar under the lost-connection card
+- Wrap the reason of a failed update to more lines
+
+### Documentation
+
+- Make the README agree with what the app does now
 ## [0.1.2] - 2026-12-01
 
 ### Added
