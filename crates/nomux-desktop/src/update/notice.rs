@@ -266,7 +266,8 @@ impl UpdateNotice {
         div()
             .flex_none()
             .w_full()
-            .h(metrics.control_height + theme.length(LengthToken::Space1) * 2.0)
+            .min_h(metrics.control_height + theme.length(LengthToken::Space1) * 2.0)
+            .py(theme.length(LengthToken::Space1))
             .px(metrics.padding)
             .flex()
             .items_center()
@@ -277,7 +278,7 @@ impl UpdateNotice {
             .font_family(meta.family)
             .text_size(theme.font_size(TextStyle::Meta))
             .text_color(theme.color(ColorToken::TextSecondary))
-            .child(div().min_w_0().truncate().child(text))
+            .child(div().min_w_0().child(text))
             .children(notes.map(|url| {
                 div()
                     .id("update-notes")
