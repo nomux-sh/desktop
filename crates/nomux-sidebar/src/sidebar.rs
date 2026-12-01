@@ -390,10 +390,6 @@ const WORKTREE_GROUP: &str = "worktree-row";
 /// The branch line of a worktree with a detached `HEAD`.
 const DETACHED: &str = "detached";
 
-/// The branch line of a worktree with changes that are not committed. The
-/// protocol has no count of them.
-const CHANGED: &str = "changes";
-
 /// The label above the attention list.
 const ATTENTION_LABEL: &str = "Attention";
 
@@ -765,10 +761,9 @@ impl SidebarPainter<'_> {
         let theme = self.theme;
         let space_1 = theme.length(LengthToken::Space1);
         let branch = row.branch.clone().unwrap_or_else(|| DETACHED.to_owned());
-        let branch_line = if row.changed {
-            format!("{branch} · {CHANGED}")
-        } else {
-            branch
+        let branch_line = match &row.changes {
+            Some(changes) => format!("{branch} · {changes}"),
+            None => branch,
         };
         div()
             .flex()

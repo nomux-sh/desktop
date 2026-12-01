@@ -240,8 +240,37 @@ fn a_dirty_worktree_and_a_detached_head_show_in_the_row() {
     )
     .expect("a selected Project");
     let rows = &content.worktrees;
-    assert_eq!((rows[0].changed, rows[1].changed), (false, true));
+    assert_eq!(rows[0].changes, None);
+    assert_eq!(rows[1].changes.as_deref(), Some("changes"), "no count");
     assert_eq!(rows[2].branch, None);
+}
+
+#[test]
+fn the_row_says_the_number_of_changed_files() {
+    let changes = |files: Option<u32>, flags: Vec<WorktreeFlag>| {
+        let mut changed = worktree(LINKED, "login", false);
+        changed.changed_files = files;
+        changed.flags = flags;
+        let host = host_with(vec![worktree(MAIN, "main", true), changed]);
+        let content = sidebar(
+            &sample::local(host.clone()),
+            &selection(&host),
+            &Tabs::default(),
+            NOW_MS,
+            None,
+        )
+        .expect("a selected Project");
+        content.worktrees[1].changes.clone()
+    };
+    let dirty = || vec![WorktreeFlag::Dirty];
+
+    assert_eq!(changes(Some(3), dirty()).as_deref(), Some("3 changes"));
+    assert_eq!(changes(Some(1), dirty()).as_deref(), Some("1 change"));
+    assert_eq!(changes(Some(0), dirty()), None, "a count of 0 says nothing");
+    assert_eq!(changes(Some(0), Vec::new()), None);
+    assert_eq!(changes(Some(2), Vec::new()).as_deref(), Some("2 changes"));
+    assert_eq!(changes(None, dirty()).as_deref(), Some("changes"));
+    assert_eq!(changes(None, Vec::new()), None);
 }
 
 #[test]
