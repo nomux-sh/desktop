@@ -7,6 +7,9 @@
 # starts the nomuxd that is in the directory of its own binary, and nomuxd
 # finds nomux-holder in the same way.
 #
+# The adapter extensions of tools/package/bundled-extensions.txt go in
+# Contents/Resources/extensions, one directory for each package.
+#
 # Usage: tools/package/macos-app.sh <target> <directory with nomux, nomuxd and nomux-holder>
 # Output: target/dist/nomux-<version>-macos-<arm64|x86_64>.dmg
 set -eu
@@ -33,6 +36,8 @@ cp "$client" "$app/Contents/MacOS/nomux-desktop"
 for name in nomux nomuxd nomux-holder; do
   cp "$core/$name" "$app/Contents/MacOS/$name"
 done
+
+tools/package/fetch-extensions.sh "$target" "$app/Contents/Resources/extensions"
 
 # The minimum macOS version is the one that the linker wrote into the client.
 minimum=$(vtool -show-build "$client" | awk '$1 == "minos" { print $2; exit }')

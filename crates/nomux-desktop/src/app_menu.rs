@@ -9,7 +9,7 @@ use gpui::{App, Menu, MenuItem, OsAction};
 use crate::{
     About, AddProject, CheckForUpdates, CloseTab, Copy, Hide, Minimize, NewSession,
     NewSessionInProject, NextTab, OpenDocumentation, OpenSettings, Paste, PreviousTab, Quit,
-    SelectAll, ToggleSidebar, Zoom,
+    SelectAll, SetUpAgentStatus, ToggleSidebar, Zoom,
 };
 
 /// The address of the documentation.
@@ -42,6 +42,7 @@ fn menus() -> Vec<Menu> {
             MenuItem::action("New Session", NewSession),
             MenuItem::action("New Session in Project...", NewSessionInProject),
             MenuItem::action("Add Project...", AddProject),
+            MenuItem::action("Show Agent Status...", SetUpAgentStatus),
             MenuItem::separator(),
             MenuItem::action("Close Tab", CloseTab),
         ]),

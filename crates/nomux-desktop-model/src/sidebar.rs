@@ -10,6 +10,7 @@ use std::path::Path;
 use nomux_client::{AgentRun, Session, SessionState, Sourced, StatusSource};
 
 use crate::age::format_age;
+use crate::agent_onboarding::agent_tool;
 use crate::attention::attention;
 use crate::glyph_state::GlyphState;
 use crate::host_state::HostState;
@@ -61,6 +62,10 @@ pub struct SessionRow {
     pub selected: bool,
     /// `true` if the session has an open tab.
     pub has_tab: bool,
+    /// The program of an agent tool that runs in the session without a
+    /// status report, and whose status is not set up: the row shows a
+    /// hint.
+    pub status_off: Option<&'static str>,
 }
 
 impl SessionRow {
@@ -89,6 +94,20 @@ pub fn sidebar(
     now_ms: u64,
     home: Option<&Path>,
 ) -> Option<SidebarContent> {
+    sidebar_with_unset_tools(host, selection, tabs, now_ms, home, &[])
+}
+
+/// Like [`sidebar`]. A row of a session that runs one of the programs
+/// `unset_tools` without a status report has the hint `status_off`.
+#[must_use]
+pub fn sidebar_with_unset_tools(
+    host: &HostState,
+    selection: &Selection,
+    tabs: &Tabs,
+    now_ms: u64,
+    home: Option<&Path>,
+    unset_tools: &[&str],
+) -> Option<SidebarContent> {
     let view = selection.project()?;
     let title = match view {
         ProjectView::Project(id) => host.workspace().tree.get(id)?.name.clone(),
@@ -102,6 +121,7 @@ pub fn sidebar(
                 home,
                 selection,
                 tabs,
+                unset_tools,
             };
             session_row(session, host.run(&session.id), &context)
         })
@@ -121,6 +141,7 @@ pub fn sidebar(
                 home,
                 selection: &Selection::default(),
                 tabs,
+                unset_tools,
             },
         ),
     })
@@ -159,6 +180,7 @@ struct RowContext<'a> {
     home: Option<&'a Path>,
     selection: &'a Selection,
     tabs: &'a Tabs,
+    unset_tools: &'a [&'a str],
 }
 
 fn session_row(session: &Session, run: Option<&AgentRun>, context: &RowContext<'_>) -> SessionRow {
@@ -207,7 +229,25 @@ fn session_row(session: &Session, run: Option<&AgentRun>, context: &RowContext<'
             .map(|started_at| format_age(started_at.saturating_mul(1000), context.now_ms)),
         selected: context.selection.session() == Some(session.id.as_str()),
         has_tab: context.tabs.sessions().contains(&session.id),
+        status_off: match kind {
+            SessionKind::Shell => unset_tool_of(session, run, context.unset_tools),
+            SessionKind::Agent => None,
+        },
     }
+}
+
+/// The program of the tool that a session without a status report runs: the
+/// tool that the daemon guessed, else the program of the session. Only a
+/// tool of `unset_tools` counts.
+fn unset_tool_of(
+    session: &Session,
+    run: Option<&AgentRun>,
+    unset_tools: &[&str],
+) -> Option<&'static str> {
+    let guessed = run.and_then(|run| run.status.tool.as_ref());
+    let program = guessed.map_or_else(|| program_name(session), |tool| tool.value.clone());
+    let tool = agent_tool(&program)?;
+    unset_tools.contains(&tool.program).then_some(tool.program)
 }
 
 /// The name that a row shows: the title of an agent, else the name of the

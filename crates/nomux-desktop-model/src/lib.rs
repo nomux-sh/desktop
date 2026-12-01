@@ -16,11 +16,14 @@
 //! - [`notification`]: when a session earns a system notification.
 //! - [`update`]: which release is an update, when to check, and what the
 //!   update does to the sessions.
+//! - [`agent_onboarding`]: the agent tools that the client offers to set
+//!   up, and the steps of the setup.
 //! - [`GlyphState`]: the state that a glyph shows, and its priority.
 //! - [`motion`]: when an animation may run, and the phase of a blinking
 //!   cursor.
 
 mod age;
+pub mod agent_onboarding;
 pub mod attention;
 mod daemon_support;
 mod glyph_state;

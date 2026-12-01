@@ -55,6 +55,7 @@ pub struct SidebarView {
     on_row: ClickHandler<String>,
     on_new_session: ClickHandler<()>,
     on_context: ContextHandler,
+    on_status_off: Option<ClickHandler<String>>,
 }
 
 impl SidebarView {
@@ -75,7 +76,16 @@ impl SidebarView {
             on_row,
             on_new_session,
             on_context,
+            on_status_off: None,
         }
+    }
+
+    /// Makes the hint "Status off" of a row clickable: `on_status_off` gets
+    /// the program of the tool.
+    #[must_use]
+    pub fn with_status_off(mut self, on_status_off: ClickHandler<String>) -> Self {
+        self.on_status_off = Some(on_status_off);
+        self
     }
 
     /// Shows `content`. The sidebar renders again only if the header or the
@@ -129,6 +139,7 @@ impl SidebarView {
                     let handlers = RowHandlers {
                         on_row: self.on_row.clone(),
                         on_context: self.on_context.clone(),
+                        on_status_off: self.on_status_off.clone(),
                     };
                     let row = row.clone();
                     cx.new(|_| SessionRowView::new(row, section, theme, handlers))
@@ -249,6 +260,9 @@ impl Section {
     }
 }
 
+/// The hint on a row whose agent tool reports no status.
+const STATUS_OFF_HINT: &str = "Status off";
+
 /// The label above the attention list.
 const ATTENTION_LABEL: &str = "Attention";
 
@@ -266,6 +280,7 @@ pub struct SessionRowView {
 struct RowHandlers {
     on_row: ClickHandler<String>,
     on_context: ContextHandler,
+    on_status_off: Option<ClickHandler<String>>,
 }
 
 impl SessionRowView {
@@ -472,13 +487,13 @@ impl SidebarPainter<'_> {
             .when(row.secondary.is_none(), |row_box| {
                 row_box.child(div().flex_1())
             })
-            .child(self.tail(row, space_2))
+            .child(self.tail(row, space_2, handlers))
             .into_any_element()
     }
 
     /// The closed children (the glyph of the most urgent one and "+N"), then
     /// the age.
-    fn tail(&self, row: &SessionRow, gap: Pixels) -> impl IntoElement {
+    fn tail(&self, row: &SessionRow, gap: Pixels, handlers: &RowHandlers) -> impl IntoElement {
         div()
             .flex()
             .flex_none()
@@ -497,10 +512,36 @@ impl SidebarPainter<'_> {
                         ),
                 )
             })
+            .when_some(row.status_off, |tail, tool| {
+                tail.child(self.status_off_hint(tool, handlers.on_status_off.clone()))
+            })
             .when(row.has_tab, |tail| tail.child(self.tab_mark()))
             .when_some(row.age.clone(), |tail, age| {
                 tail.child(self.tail_text(ColorToken::TextMuted).child(age))
             })
+    }
+
+    /// The hint of a session whose agent tool reports no status. A click on
+    /// it starts the setup and is not a click on the row.
+    fn status_off_hint(
+        &self,
+        tool: &'static str,
+        on_status_off: Option<ClickHandler<String>>,
+    ) -> impl IntoElement {
+        let hint = self
+            .text(TextStyle::Meta, ColorToken::TextSecondary)
+            .id(gpui::ElementId::Name(format!("status-off-{tool}").into()))
+            .child(STATUS_OFF_HINT);
+        let Some(on_status_off) = on_status_off else {
+            return hint.into_any_element();
+        };
+        hint.cursor_pointer()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                on_status_off(&tool.to_owned(), window, cx);
+            })
+            .into_any_element()
     }
 
     /// The small mark of a row that has an open tab.
