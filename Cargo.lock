@@ -3905,7 +3905,7 @@ dependencies = [
 
 [[package]]
 name = "nomux-desktop"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "gpui-pre",
  "gpui-pre-platform",
@@ -3923,14 +3923,14 @@ dependencies = [
 
 [[package]]
 name = "nomux-desktop-model"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "nomux-client",
 ]
 
 [[package]]
 name = "nomux-desktop-theme"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "gpui-pre",
  "nomux-theme",
@@ -3947,7 +3947,7 @@ dependencies = [
 
 [[package]]
 name = "nomux-sidebar"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "gpui-pre",
  "nomux-client",
@@ -3973,7 +3973,7 @@ dependencies = [
 
 [[package]]
 name = "nomux-term-view"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "gpui-pre",
  "nomux-term",

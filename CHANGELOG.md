@@ -8,6 +8,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [git-cliff](https://git-cliff.org) writes this file from the commit subjects.
 To see the changes that are not in a version, run `git cliff --unreleased`.
 
+## [0.1.2] - 2026-12-01
+
+### Added
+
+- Check for a newer version and update the app from the window
+- Set up the status of Claude Code with a diff and Apply
+- Keep the screen and connect again after a lost connection
+- Show the worktrees of a project in the sidebar
+- Add a settings window for the values of the settings file
+- Set up the git extension from the app to show the worktrees
+- Show the setup and rename dialogs as modal dialogs
+
+### Fixed
+
+- Update curve25519-dalek and sha2 for RUSTSEC-2026-0620
+- Keep the worktree rows when each worktree is closed
+- Wrap the long lines of the change in the review
+- Toggle the check box with Space once and keep Enter for Apply
+
+### Documentation
+
+- Describe the shared modal dialog
 ## [0.1.1] - 2026-11-27
 
 ### Added
