@@ -12,8 +12,10 @@
 //! possible without a permission. The option `--capture-close-worktrees`
 //! closes each worktree before the frame. The option `--capture-wait <seconds>`
 //! waits before the frame, for a person or a script that clicks in the window.
-//! The option `--capture-setup intro|review` opens the setup of the worktrees
-//! to its introduction, or to its review of the permissions, before the frame.
+//! The option `--capture-setup intro|review|agent` opens the setup of the
+//! worktrees to its introduction, or to its review of the permissions, or the
+//! setup of the agent status to its review, before the frame. The option
+//! `--capture-rename` opens the dialog that renames the first session.
 //!
 //! The option `--capture-settings` opens the settings window before the
 //! frame, and the frame is the one of the settings window.
@@ -52,13 +54,15 @@ impl CaptureMenu {
     }
 }
 
-/// The step of the setup of the worktrees that the frame shows.
+/// The step of a setup that the frame shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaptureSetup {
-    /// The introduction.
+    /// The introduction of the worktrees.
     Intro,
-    /// The review of the permissions.
+    /// The review of the permissions of the worktrees.
     Review,
+    /// The review of the change to the settings file of the agent tool.
+    Agent,
 }
 
 impl CaptureSetup {
@@ -68,6 +72,7 @@ impl CaptureSetup {
         match word {
             "intro" => Some(Self::Intro),
             "review" => Some(Self::Review),
+            "agent" => Some(Self::Agent),
             _ => None,
         }
     }

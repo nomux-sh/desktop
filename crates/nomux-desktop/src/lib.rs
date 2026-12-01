@@ -14,10 +14,12 @@ mod attach;
 #[cfg(feature = "frame-capture")]
 pub mod capture;
 mod card;
+mod check_box;
 pub mod fonts;
 mod host_connection;
 mod host_link;
 pub mod measure;
+mod modal;
 mod onboarding;
 pub mod reduced_motion;
 mod rename_dialog;

@@ -70,14 +70,12 @@ pub(crate) fn layer(content: impl IntoElement) -> Div {
         .child(content)
 }
 
-/// A layer over the area of its parent that dims what is below it: the
-/// surface of the theme, see-through.
+/// A layer over the area of its parent that dims what is below it.
 pub(crate) fn dimming(theme: &DesktopTheme) -> Div {
-    let mut color = theme.color(ColorToken::SurfaceBase);
-    color.a = DIMMING_ALPHA;
-    div().absolute().top_0().left_0().size_full().bg(color)
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .bg(crate::modal::scrim_color(theme))
 }
-
-/// The opacity of the dimming: the last screen stays readable under the
-/// card.
-const DIMMING_ALPHA: f32 = 0.7;
