@@ -81,12 +81,15 @@ impl Setup {
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
             "escape" => self.cancel(window, cx),
-            "enter" => self.press_primary(window, cx),
+            "enter" => {
+                // A focused control would also click on the release of Enter.
+                window.prevent_default();
+                self.press_primary(window, cx);
+            }
             "tab" => {
                 let backwards = event.keystroke.modifiers.shift;
                 modal::move_focus(&self.tab_order(), backwards, window, cx);
             }
-            "space" => self.press_focused(window, cx),
             _ => {}
         }
         cx.stop_propagation();
@@ -114,18 +117,6 @@ impl Setup {
             Flow::Review(_) => self.apply(window, cx),
             Flow::Failed { .. } => self.cancel(window, cx),
             Flow::Idle | Flow::Working(_) => {}
-        }
-    }
-
-    /// Space presses the control that has the focus.
-    fn press_focused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let controls = &self.controls;
-        if controls.check_box.is_focused(window) {
-            self.toggle_also_for_later_projects(window, cx);
-        } else if controls.primary.is_focused(window) {
-            self.press_primary(window, cx);
-        } else if controls.secondary.is_focused(window) {
-            self.cancel(window, cx);
         }
     }
 
