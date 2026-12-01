@@ -572,4 +572,9 @@ impl Workbench {
             self.ask_new_name(&session, window, cx);
         }
     }
+
+    /// Opens the dialog that adds a host for the picture of the capture mode.
+    pub fn open_add_host_for_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_add_host(window, cx);
+    }
 }
