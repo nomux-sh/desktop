@@ -44,7 +44,7 @@ pub(crate) struct UpdateNotice {
     sessions: usize,
     /// The timer of the check. It does not exist when the settings turn the
     /// check off.
-    _timer: Option<Task<()>>,
+    timer: Option<Task<()>>,
 }
 
 impl UpdateNotice {
@@ -62,7 +62,16 @@ impl UpdateNotice {
             schedule: CheckSchedule::new(),
             phase: Phase::Idle,
             sessions: 0,
-            _timer: timer,
+            timer,
+        }
+    }
+
+    /// Starts or stops the automatic check, as the settings say. A check
+    /// that runs continues.
+    pub(crate) fn set_automatic_check(&mut self, on: bool, cx: &mut Context<Self>) {
+        let on = on && self.source.is_some();
+        if on != self.timer.is_some() {
+            self.timer = on.then(|| Self::start_timer(cx));
         }
     }
 

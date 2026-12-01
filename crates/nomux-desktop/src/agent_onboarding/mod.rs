@@ -13,7 +13,7 @@ mod worker;
 use std::path::PathBuf;
 
 use gpui::{Context, EventEmitter, FocusHandle, Focusable, Task, Window};
-use nomux_desktop_model::agent_onboarding::{AgentTool, Dismissed, Flow, Onboarding};
+use nomux_desktop_model::agent_onboarding::{AgentTool, Dismissed, Flow, Onboarding, ToolStatus};
 use nomux_desktop_theme::DesktopTheme;
 
 use crate::tab_state;
@@ -71,6 +71,21 @@ impl AgentOnboarding {
     /// The programs whose status is not set up, for the hint on the rows.
     pub(crate) fn unset_programs(&self) -> Vec<&'static str> {
         self.model.unset_programs()
+    }
+
+    /// What the settings window says about `tool`.
+    pub(crate) fn status(&self, tool: &AgentTool) -> ToolStatus {
+        self.model.status(tool)
+    }
+
+    /// The user takes back "Not now" for `tool`: the offer comes back. The
+    /// choice is saved.
+    pub(crate) fn undo_not_now(&mut self, tool: &AgentTool, cx: &mut Context<Self>) {
+        if let (Some(text), Some(path)) = (self.model.undo_not_now(tool), self.choices_path.clone())
+        {
+            save(path, text, cx);
+        }
+        cx.notify();
     }
 
     /// Looks at the tools on this computer. Call it when the daemon runs:

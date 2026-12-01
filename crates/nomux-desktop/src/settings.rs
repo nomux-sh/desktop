@@ -6,11 +6,18 @@
 //!
 //! The keys are `notify.needs-you`, `notify.done` and `updates.check`; the
 //! values are `on` (the default) and `off`. `updates.check = off` stops the
-//! check for a newer version: the app then makes no request for it.
+//! check for a newer version: the app then makes no request for it. The key
+//! `appearance` has `system` (the default), `light` or `dark`.
+//!
+//! The settings window writes the file with [`set`]: it changes one line
+//! and keeps every other line.
 
+use std::io;
 use std::path::PathBuf;
 
+use nomux_desktop_model::appearance::Appearance;
 use nomux_desktop_model::notification::NotificationSettings;
+use nomux_desktop_model::settings_file::with_entry;
 use nomux_desktop_model::update::UpdateSettings;
 
 fn path() -> Option<PathBuf> {
@@ -45,4 +52,28 @@ pub(crate) fn updates() -> UpdateSettings {
     text().map_or_else(UpdateSettings::default, |text| {
         UpdateSettings::from_text(&text)
     })
+}
+
+/// The appearance that the user chose. A missing or unreadable file gives
+/// the system appearance.
+pub(crate) fn appearance() -> Appearance {
+    text().map_or_else(Appearance::default, |text| Appearance::from_text(&text))
+}
+
+/// Writes `value` for `key`. The file and its folder are made if they are
+/// missing. The new text goes to a temporary file first, thus a failure
+/// does not cut the old file.
+pub(crate) fn set(key: &str, value: &str) -> io::Result<()> {
+    let path = path().ok_or_else(|| io::Error::other("no home folder for the settings file"))?;
+    let old = match std::fs::read_to_string(&path) {
+        Ok(old) => old,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error),
+    };
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let temporary = path.with_extension("tmp");
+    std::fs::write(&temporary, with_entry(&old, key, value))?;
+    std::fs::rename(temporary, path)
 }

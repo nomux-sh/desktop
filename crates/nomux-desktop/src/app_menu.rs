@@ -1,5 +1,5 @@
 //! The menu bar of the application and the actions that need no window:
-//! quit, hide, the configuration file and the documentation.
+//! quit, hide and the documentation.
 //!
 //! macOS shows the menus in the menu bar. The key bindings come first:
 //! the menu shows the keys of the bindings that exist when it is installed.
@@ -20,7 +20,6 @@ pub fn install_menus(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &OpenDocumentation, cx| cx.open_url(DOCUMENTATION));
-    cx.on_action(|_: &OpenSettings, cx| open_settings(cx));
     cx.set_menus(menus());
 }
 
@@ -63,17 +62,4 @@ fn menus() -> Vec<Menu> {
         ]),
         Menu::new("Help").items([MenuItem::action("Documentation", OpenDocumentation)]),
     ]
-}
-
-/// Shows the configuration file in the file manager. A file that does not
-/// exist yet shows its closest folder.
-fn open_settings(cx: &mut App) {
-    let Some(file) = nomux_core::configuration::default_configuration_path() else {
-        return;
-    };
-    if file.exists() {
-        cx.reveal_path(&file);
-    } else if let Some(folder) = file.ancestors().find(|folder| folder.is_dir()) {
-        cx.open_with_system(folder);
-    }
 }

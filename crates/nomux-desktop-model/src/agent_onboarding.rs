@@ -99,6 +99,19 @@ impl Dismissed {
     }
 }
 
+/// What the settings window says about a tool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolStatus {
+    /// The client has no facts yet: the daemon did not answer.
+    Unknown,
+    /// The adapter and each hook are in place.
+    SetUp,
+    /// The status is not set up, and the user chose "Not now".
+    NotNow,
+    /// The status is not set up.
+    NotSetUp,
+}
+
 /// The review of a change to a settings file of a tool.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Review {
@@ -250,6 +263,26 @@ impl Onboarding {
         if !matches!(self.flow, Flow::Working(_)) {
             self.flow = Flow::Idle;
         }
+    }
+
+    /// The status of `tool` for the settings window.
+    #[must_use]
+    pub fn status(&self, tool: &AgentTool) -> ToolStatus {
+        match self.facts.get(tool.program) {
+            None => ToolStatus::Unknown,
+            Some(facts) if facts.is_set_up() => ToolStatus::SetUp,
+            Some(_) if self.dismissed.contains(tool) => ToolStatus::NotNow,
+            Some(_) => ToolStatus::NotSetUp,
+        }
+    }
+
+    /// The user takes back "Not now" for `tool`. Returns the text to save,
+    /// or `None` if no choice was saved.
+    pub fn undo_not_now(&mut self, tool: &AgentTool) -> Option<String> {
+        if !self.dismissed.0.remove(tool.program) {
+            return None;
+        }
+        Some(self.dismissed.to_text())
     }
 
     /// The user chose "Not now" for `tool`. Returns the text to save, or

@@ -5,7 +5,7 @@ mod sample;
 
 use nomux_client::{AgentState, SessionState, Sourced, StatusSource};
 use nomux_desktop_model::agent_onboarding::{
-    AGENT_TOOLS, Dismissed, Flow, HooksFact, Onboarding, ToolFacts, agent_tool,
+    AGENT_TOOLS, Dismissed, Flow, HooksFact, Onboarding, ToolFacts, ToolStatus, agent_tool,
 };
 use nomux_desktop_model::sidebar::sidebar_with_unset_tools;
 use nomux_desktop_model::{Selection, Tabs};
@@ -62,6 +62,27 @@ fn not_now_hides_the_offer_and_the_choice_survives_a_restart() {
 fn a_saved_choice_for_an_unknown_tool_is_dropped() {
     let dismissed = Dismissed::from_text("claude\nnot-a-tool\n\n");
     assert_eq!(dismissed.to_text(), "claude\n");
+}
+
+#[test]
+fn the_status_for_the_settings_window_follows_the_facts_and_not_now() {
+    assert_eq!(Onboarding::default().status(claude()), ToolStatus::Unknown);
+    let mut onboarding = onboarding_with(facts(true, false, None));
+    assert_eq!(onboarding.status(claude()), ToolStatus::NotSetUp);
+
+    onboarding.not_now(claude());
+    assert_eq!(onboarding.status(claude()), ToolStatus::NotNow);
+    assert_eq!(onboarding.offer(), None);
+
+    let saved = onboarding.undo_not_now(claude()).expect("a saved choice");
+    assert_eq!(saved, "");
+    assert_eq!(onboarding.status(claude()), ToolStatus::NotSetUp);
+    assert_eq!(onboarding.offer(), Some(claude()), "the offer comes back");
+    assert_eq!(onboarding.undo_not_now(claude()), None);
+
+    onboarding.not_now(claude());
+    onboarding.set_facts(claude(), facts(true, true, Some(HooksFact::Installed)));
+    assert_eq!(onboarding.status(claude()), ToolStatus::SetUp);
 }
 
 #[test]

@@ -24,8 +24,8 @@ use std::collections::HashMap;
 use nomux_client::{AgentRun, AgentState, EventBody, HostEvent, NeedsYouKind, StatusSource};
 
 use crate::host_state::HostState;
+use crate::settings_file::switches;
 use crate::sidebar::session_name;
-use crate::switch_lines::switches;
 
 /// Why a notification is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -55,6 +55,11 @@ impl Default for NotificationSettings {
 }
 
 impl NotificationSettings {
+    /// The key of the kind "a session needs you".
+    pub const NEEDS_YOU_KEY: &'static str = "notify.needs-you";
+    /// The key of the kind "a session is done".
+    pub const DONE_KEY: &'static str = "notify.done";
+
     /// The settings of a text with one `key = value` for each line. The keys
     /// are `notify.needs-you` and `notify.done`, the values `on` and `off`.
     /// A blank line, a line that starts with `#`, an unknown key and a
@@ -64,8 +69,8 @@ impl NotificationSettings {
         let mut settings = Self::default();
         for (key, value) in switches(text) {
             match key {
-                "notify.needs-you" => settings.needs_you = value,
-                "notify.done" => settings.done = value,
+                Self::NEEDS_YOU_KEY => settings.needs_you = value,
+                Self::DONE_KEY => settings.done = value,
                 _ => {}
             }
         }
@@ -122,6 +127,11 @@ impl Notifier {
             settings,
             last: HashMap::new(),
         }
+    }
+
+    /// Uses new settings from the next event on.
+    pub fn set_settings(&mut self, settings: NotificationSettings) {
+        self.settings = settings;
     }
 
     /// The notification for `event`, if one shows. `host` is the state after
