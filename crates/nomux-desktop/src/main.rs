@@ -28,6 +28,8 @@
 //!   first session in the frame.
 //! - `--capture-add-host`: with `--capture`, opens the dialog that adds a
 //!   host in the frame.
+//! - `--capture-remote-host`: with `--capture`, selects the first remote
+//!   host, so that the frame shows its card.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -60,6 +62,8 @@ struct Options {
     #[cfg(feature = "frame-capture")]
     capture_add_host: bool,
     #[cfg(feature = "frame-capture")]
+    capture_remote_host: bool,
+    #[cfg(feature = "frame-capture")]
     capture_update_failure: bool,
 }
 
@@ -86,6 +90,8 @@ fn parse_options() -> Result<Options, String> {
         capture_rename: false,
         #[cfg(feature = "frame-capture")]
         capture_add_host: false,
+        #[cfg(feature = "frame-capture")]
+        capture_remote_host: false,
         #[cfg(feature = "frame-capture")]
         capture_update_failure: false,
     };
@@ -144,6 +150,8 @@ fn parse_options() -> Result<Options, String> {
             }
             #[cfg(feature = "frame-capture")]
             "--capture-rename" => options.capture_rename = true,
+            #[cfg(feature = "frame-capture")]
+            "--capture-remote-host" => options.capture_remote_host = true,
             #[cfg(feature = "frame-capture")]
             "--capture-add-host" => options.capture_add_host = true,
             #[cfg(feature = "frame-capture")]
@@ -252,6 +260,11 @@ fn main() -> ExitCode {
                                 if options.capture_rename {
                                     let _ = handle.update(cx, |workbench, window, cx| {
                                         workbench.open_rename_for_capture(window, cx);
+                                    });
+                                }
+                                if options.capture_remote_host {
+                                    let _ = handle.update(cx, |workbench, window, cx| {
+                                        workbench.select_remote_host_for_capture(window, cx);
                                     });
                                 }
                                 if options.capture_add_host {
