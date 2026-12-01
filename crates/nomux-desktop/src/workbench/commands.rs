@@ -72,6 +72,11 @@ impl Workbench {
                 self.click_tile(&TileTarget::Project(ProjectView::Project(id)), window, cx);
                 self.new_session();
             }
+            MenuCommand::NewSessionInWorktree(path) => {
+                self.connection.send(HostRequest::CreateSession {
+                    directory: Some(PathBuf::from(path)),
+                });
+            }
             MenuCommand::RemoveProject(id) => {
                 self.connection.send(HostRequest::RemoveProject { id });
             }

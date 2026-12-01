@@ -17,13 +17,20 @@ const VIEW_BOX: f32 = 16.0;
 /// The stroke of the open shapes, in units of the view box.
 const STROKE: f32 = 3.0;
 
-/// A mark: a state glyph or the open mark of a Group tile.
+/// The stroke of the branch icon: it is small, thus thinner.
+const THIN_STROKE: f32 = 2.0;
+
+/// A mark: a state glyph, a caret or the branch icon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mark {
     /// The glyph of a state.
     State(GlyphState),
-    /// The open caret of an open Group.
+    /// The open caret of an open Group or worktree.
     Open,
+    /// The closed caret of a closed worktree.
+    Closed,
+    /// The branch icon of a worktree row.
+    Branch,
 }
 
 /// A mark of `side` pixels in the colour of its state. With `turning`, the
@@ -32,7 +39,7 @@ pub enum Mark {
 pub fn mark(mark: Mark, side: Pixels, theme: &DesktopTheme, turning: bool) -> impl IntoElement {
     let color = match mark {
         Mark::State(state) => theme.color(state_color(state)),
-        Mark::Open => theme.color(ColorToken::TextMuted),
+        Mark::Open | Mark::Closed | Mark::Branch => theme.color(ColorToken::TextMuted),
     };
     let turn = theme.duration(DurationToken::MotionIndicator).as_secs_f32();
     canvas(
@@ -106,9 +113,37 @@ fn paint_mark(
                 window,
             );
         }
+        Mark::Closed => {
+            stroke(
+                &[at(6.0, 3.0), at(11.0, 8.0), at(6.0, 13.0)],
+                unit,
+                color,
+                window,
+            );
+        }
+        Mark::Branch => paint_branch(at, unit, color, window),
         Mark::State(GlyphState::Working) => {
             paint_working_arc(at(8.0, 8.0), unit, color, turn, window);
         }
+    }
+}
+
+/// The branch icon: a trunk, a side line and a disc at each end.
+fn paint_branch(
+    at: impl Fn(f32, f32) -> Point<Pixels>,
+    unit: Pixels,
+    color: Hsla,
+    window: &mut Window,
+) {
+    thin_stroke(&[at(4.5, 4.0), at(4.5, 12.0)], unit, color, window);
+    thin_stroke(
+        &[at(11.5, 4.5), at(11.5, 6.5), at(4.5, 10.5)],
+        unit,
+        color,
+        window,
+    );
+    for (x, y) in [(4.5, 3.0), (4.5, 13.0), (11.5, 3.5)] {
+        window.paint_quad(fill(circle(at(x, y), unit * 2.0), color).corner_radii(unit * 2.0));
     }
 }
 
@@ -134,7 +169,7 @@ fn paint_working_arc(
     // The static arc starts at the top and ends at the left: M8 2a6 6 0 1 1-6 6.
     let start = on_circle(center, radius, -PI / 2.0 + angle);
     let end = on_circle(center, radius, PI + angle);
-    let mut path = stroke_builder(unit);
+    let mut path = stroke_builder(unit, STROKE);
     path.move_to(start);
     path.arc_to(point(radius, radius), px(0.0), true, true, end);
     if let Ok(path) = path.build() {
@@ -153,9 +188,9 @@ fn circle(center: Point<Pixels>, radius: Pixels) -> Bounds<Pixels> {
     )
 }
 
-fn stroke_builder(unit: Pixels) -> PathBuilder {
-    PathBuilder::stroke(unit * STROKE).with_style(PathStyle::Stroke(StrokeOptions {
-        line_width: (unit * STROKE).into(),
+fn stroke_builder(unit: Pixels, width: f32) -> PathBuilder {
+    PathBuilder::stroke(unit * width).with_style(PathStyle::Stroke(StrokeOptions {
+        line_width: (unit * width).into(),
         line_cap: LineCap::Round,
         line_join: LineJoin::Round,
         ..StrokeOptions::default()
@@ -163,7 +198,21 @@ fn stroke_builder(unit: Pixels) -> PathBuilder {
 }
 
 fn stroke(points: &[Point<Pixels>], unit: Pixels, color: Hsla, window: &mut Window) {
-    let mut path = stroke_builder(unit);
+    stroke_with(points, unit, STROKE, color, window);
+}
+
+fn thin_stroke(points: &[Point<Pixels>], unit: Pixels, color: Hsla, window: &mut Window) {
+    stroke_with(points, unit, THIN_STROKE, color, window);
+}
+
+fn stroke_with(
+    points: &[Point<Pixels>],
+    unit: Pixels,
+    width: f32,
+    color: Hsla,
+    window: &mut Window,
+) {
+    let mut path = stroke_builder(unit, width);
     let Some((first, rest)) = points.split_first() else {
         return;
     };

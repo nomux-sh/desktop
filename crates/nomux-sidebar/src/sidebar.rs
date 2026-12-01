@@ -1,10 +1,13 @@
 //! The sidebar of the selected Project: the sections "Geometry", "Rows",
 //! "State glyphs" and "Empty project" of the specification.
 //!
-//! [`SidebarView`] holds one [`SessionRowView`] for each row. A row renders
-//! again only when its displayed values change, or when the clock of the
-//! working glyph asks; the other rows are painted from the cache of GPUI.
+//! [`SidebarView`] holds one [`SessionRowView`] for each session row and one
+//! [`WorktreeRowView`] for each worktree row. A row renders again only when
+//! its displayed values change, or when the clock of the working glyph
+//! asks; the other rows are painted from the cache of GPUI. Opening or
+//! closing a worktree changes the sequence of the rows, and no other view.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder;
@@ -15,15 +18,11 @@ use gpui::{
 };
 use nomux_desktop_model::GlyphState;
 use nomux_desktop_model::menu::MenuTarget;
-use nomux_desktop_model::sidebar::{SessionKind, SessionRow, SidebarContent};
+use nomux_desktop_model::sidebar::{SessionKind, SessionRow, SidebarContent, WorktreeRow};
 use nomux_desktop_theme::{ColorToken, DesktopTheme, LengthToken, TextStyle};
 
 use crate::glyph::{Mark, mark};
 use crate::{ClickHandler, ContextHandler};
-
-/// The tree level of a Session row. Level 0 is the worktree, which the
-/// protocol does not have yet.
-const SESSION_LEVEL: f32 = 1.0;
 
 /// The width of the sidebar: 17 × `space.4` (272 px), the width of the
 /// measured values of the specification.
@@ -40,9 +39,17 @@ struct Header {
     empty: bool,
 }
 
+/// A row of the tree, in the sequence of the sidebar.
+#[derive(Clone, PartialEq)]
+enum TreeItem {
+    Worktree(Entity<WorktreeRowView>),
+    Session(Entity<SessionRowView>),
+}
+
 /// The view of the sidebar. `on_row` gets the session identifier of a
 /// clicked row, `on_new_session` the click on "New session" of an empty
-/// Project, and `on_context` the right click on a row.
+/// Project, and `on_context` the right click on a row. The click on a
+/// worktree row goes to the handler of [`SidebarView::on_worktree`].
 pub struct SidebarView {
     theme: DesktopTheme,
     header: Option<Header>,
@@ -50,9 +57,14 @@ pub struct SidebarView {
     /// something of the window covers the start of the header.
     header_start: Option<Pixels>,
     rows: Vec<Entity<SessionRowView>>,
+    worktrees: Vec<Entity<WorktreeRowView>>,
+    /// The rows of the tree in their sequence: the sessions that are in no
+    /// worktree, then each worktree with its sessions.
+    tree: Vec<TreeItem>,
     /// The rows of the attention list, below the header.
     attention: Vec<Entity<SessionRowView>>,
     on_row: ClickHandler<String>,
+    on_worktree: ClickHandler<String>,
     on_new_session: ClickHandler<()>,
     on_context: ContextHandler,
     on_status_off: Option<ClickHandler<String>>,
@@ -72,8 +84,11 @@ impl SidebarView {
             header: None,
             header_start: None,
             rows: Vec::new(),
+            worktrees: Vec::new(),
+            tree: Vec::new(),
             attention: Vec::new(),
             on_row,
+            on_worktree: Rc::new(|_, _, _| {}),
             on_new_session,
             on_context,
             on_status_off: None,
@@ -88,6 +103,14 @@ impl SidebarView {
         self
     }
 
+    /// Sets what a click on a worktree row does. It gets the path of the
+    /// worktree.
+    #[must_use]
+    pub fn on_worktree(mut self, handler: ClickHandler<String>) -> Self {
+        self.on_worktree = handler;
+        self
+    }
+
     /// Shows `content`. The sidebar renders again only if the header or the
     /// sequence of the rows changed, and a row only if its values changed.
     pub fn set_content(&mut self, content: Option<&SidebarContent>, cx: &mut Context<Self>) {
@@ -99,12 +122,55 @@ impl SidebarView {
         let mut changed = header != self.header;
         self.header = header;
         let rows = content.map_or(&[][..], |content| content.rows.as_slice());
+        let worktrees = content.map_or(&[][..], |content| content.worktrees.as_slice());
         let attention = content.map_or(&[][..], |content| content.attention.as_slice());
         changed |= self.sync_rows(Section::Tree, rows, cx);
         changed |= self.sync_rows(Section::Attention, attention, cx);
+        changed |= self.sync_worktrees(worktrees, cx);
+        changed |= self.sync_tree(cx);
         if changed {
             cx.notify();
         }
+    }
+
+    /// Orders the row views: the sessions that are in no worktree, then each
+    /// worktree and its sessions. Returns `true` if the order changed.
+    fn sync_tree(&mut self, cx: &mut Context<Self>) -> bool {
+        let session_in = |worktree: Option<&str>, cx: &gpui::App| -> Vec<TreeItem> {
+            self.rows
+                .iter()
+                .filter(|view| view.read(cx).row.worktree.as_deref() == worktree)
+                .map(|view| TreeItem::Session(view.clone()))
+                .collect()
+        };
+        let mut tree = session_in(None, cx);
+        for worktree in &self.worktrees {
+            tree.push(TreeItem::Worktree(worktree.clone()));
+            let path = worktree.read(cx).row.path.clone();
+            tree.extend(session_in(Some(&path), cx));
+        }
+        let changed = tree != self.tree;
+        self.tree = tree;
+        changed
+    }
+
+    /// Gives the worktree views their rows, in sequence. Returns `true` if
+    /// the sequence of the views changed.
+    fn sync_worktrees(&mut self, new_rows: &[WorktreeRow], cx: &mut Context<Self>) -> bool {
+        let theme = self.theme;
+        let handlers = WorktreeHandlers {
+            on_toggle: self.on_worktree.clone(),
+            on_context: self.on_context.clone(),
+        };
+        sync_views(
+            &mut self.worktrees,
+            new_rows,
+            cx,
+            |view| &view.row.path,
+            |row| &row.path,
+            |view, row, cx| view.set_row(row, cx),
+            |row| WorktreeRowView::new(row.clone(), theme, handlers.clone()),
+        )
     }
 
     /// Gives the views of a section their rows, in sequence. A row view that
@@ -116,38 +182,25 @@ impl SidebarView {
         new_rows: &[SessionRow],
         cx: &mut Context<Self>,
     ) -> bool {
+        let theme = self.theme;
+        let handlers = RowHandlers {
+            on_row: self.on_row.clone(),
+            on_context: self.on_context.clone(),
+            on_status_off: self.on_status_off.clone(),
+        };
         let views = match section {
             Section::Tree => &mut self.rows,
             Section::Attention => &mut self.attention,
         };
-        let mut old_rows = std::mem::take(views);
-        let mut changed = false;
-        for row in new_rows {
-            let existing = old_rows
-                .iter()
-                .position(|view| view.read(cx).row.session_id == row.session_id);
-            let view = match existing {
-                Some(position) => {
-                    changed |= position != 0;
-                    let view = old_rows.remove(position);
-                    view.update(cx, |view, cx| view.set_row(row, cx));
-                    view
-                }
-                None => {
-                    changed = true;
-                    let theme = self.theme;
-                    let handlers = RowHandlers {
-                        on_row: self.on_row.clone(),
-                        on_context: self.on_context.clone(),
-                        on_status_off: self.on_status_off.clone(),
-                    };
-                    let row = row.clone();
-                    cx.new(|_| SessionRowView::new(row, section, theme, handlers))
-                }
-            };
-            views.push(view);
-        }
-        changed | !old_rows.is_empty()
+        sync_views(
+            views,
+            new_rows,
+            cx,
+            |view| &view.row.session_id,
+            |row| &row.session_id,
+            |view, row, cx| view.set_row(row, cx),
+            |row| SessionRowView::new(row.clone(), section, theme, handlers.clone()),
+        )
     }
 
     /// Moves the header text to `start` from the left edge of the sidebar,
@@ -166,13 +219,28 @@ impl SidebarView {
         for row in self.rows.iter().chain(&self.attention) {
             row.update(cx, |row, cx| row.set_theme(theme, cx));
         }
+        for row in &self.worktrees {
+            row.update(cx, |row, cx| row.set_theme(theme, cx));
+        }
         cx.notify();
     }
 
-    /// The row views of the tree, in their sequence.
+    /// The session row views of the tree, in the sequence of the sidebar.
     #[must_use]
-    pub fn rows(&self) -> &[Entity<SessionRowView>] {
-        &self.rows
+    pub fn rows(&self) -> Vec<Entity<SessionRowView>> {
+        self.tree
+            .iter()
+            .filter_map(|item| match item {
+                TreeItem::Session(view) => Some(view.clone()),
+                TreeItem::Worktree(_) => None,
+            })
+            .collect()
+    }
+
+    /// The worktree row views, in their sequence.
+    #[must_use]
+    pub fn worktree_rows(&self) -> &[Entity<WorktreeRowView>] {
+        &self.worktrees
     }
 
     /// The row views of the attention list, in their sequence.
@@ -188,12 +256,20 @@ impl SidebarView {
             .iter()
             .chain(&self.attention)
             .any(|row| row.read(cx).row.animates())
+            || self.worktrees.iter().any(|row| row.read(cx).row.animates())
     }
 
     /// Paints the working glyphs at the next frame: only the rows that show
     /// one render again.
     pub fn tick(&mut self, cx: &mut Context<Self>) {
         for row in self.rows.iter().chain(&self.attention) {
+            row.update(cx, |row, cx| {
+                if row.row.animates() {
+                    cx.notify();
+                }
+            });
+        }
+        for row in &self.worktrees {
             row.update(cx, |row, cx| {
                 if row.row.animates() {
                     cx.notify();
@@ -211,6 +287,7 @@ impl Render for SidebarView {
             turning: false,
         };
         let row_height = theme.metrics().row_height;
+        let worktree_height = theme.metrics().two_line_row_height;
         div()
             .id("sidebar")
             .flex_none()
@@ -232,15 +309,59 @@ impl Render for SidebarView {
             .when(!self.attention.is_empty(), |sidebar| {
                 sidebar
                     .child(painter.section_label(ATTENTION_LABEL))
-                    .children(self.attention.iter().map(|row| cached_row(row, row_height)))
+                    .children(
+                        self.attention
+                            .iter()
+                            .map(|row| cached_row(row.clone(), row_height)),
+                    )
                     .child(div().h(theme.length(LengthToken::Space2)).flex_none())
             })
-            .children(self.rows.iter().map(|row| cached_row(row, row_height)))
+            .children(self.tree.iter().map(|item| match item {
+                TreeItem::Worktree(row) => {
+                    cached_row(row.clone(), worktree_height).into_any_element()
+                }
+                TreeItem::Session(row) => cached_row(row.clone(), row_height).into_any_element(),
+            }))
     }
 }
 
-fn cached_row(row: &Entity<SessionRowView>, height: Pixels) -> impl IntoElement {
-    AnyView::from(row.clone()).cached(StyleRefinement::default().w_full().h(height).flex_none())
+fn cached_row<V: Render>(row: Entity<V>, height: Pixels) -> impl IntoElement {
+    AnyView::from(row).cached(StyleRefinement::default().w_full().h(height).flex_none())
+}
+
+/// Gives `views` the views of `rows`, in sequence. A view that exists for
+/// the key of a row keeps its entity and gets the row; a missing view is
+/// made from the row. Returns `true` if the sequence of the views changed.
+fn sync_views<R, V: 'static>(
+    views: &mut Vec<Entity<V>>,
+    rows: &[R],
+    cx: &mut Context<SidebarView>,
+    key_of_view: impl Fn(&V) -> &str,
+    key_of_row: impl Fn(&R) -> &str,
+    update: impl Fn(&mut V, &R, &mut Context<V>),
+    create: impl Fn(&R) -> V,
+) -> bool {
+    let mut old_views = std::mem::take(views);
+    let mut changed = false;
+    for row in rows {
+        let existing = old_views
+            .iter()
+            .position(|view| key_of_view(view.read(cx)) == key_of_row(row));
+        let view = match existing {
+            Some(position) => {
+                changed |= position != 0;
+                let view = old_views.remove(position);
+                view.update(cx, |view, cx| update(view, row, cx));
+                view
+            }
+            None => {
+                changed = true;
+                cx.new(|_| create(row))
+            }
+        };
+        views.push(view);
+    }
+    changed | !old_views.is_empty()
 }
 
 /// The part of the sidebar that a row is in. A session can have a row in
@@ -262,6 +383,16 @@ impl Section {
 
 /// The hint on a row whose agent tool reports no status.
 const STATUS_OFF_HINT: &str = "Status off";
+
+/// The group name of a worktree row, for what shows below the pointer.
+const WORKTREE_GROUP: &str = "worktree-row";
+
+/// The branch line of a worktree with a detached `HEAD`.
+const DETACHED: &str = "detached";
+
+/// The branch line of a worktree with changes that are not committed. The
+/// protocol has no count of them.
+const CHANGED: &str = "changes";
 
 /// The label above the attention list.
 const ATTENTION_LABEL: &str = "Attention";
@@ -327,6 +458,67 @@ impl Render for SessionRowView {
             turning: !cx.reduce_motion(),
         };
         painter.row(&self.row, self.section, &self.handlers)
+    }
+}
+
+/// What a click on a worktree row, and a right click on it, do.
+#[derive(Clone)]
+struct WorktreeHandlers {
+    on_toggle: ClickHandler<String>,
+    on_context: ContextHandler,
+}
+
+/// The view of one worktree row.
+pub struct WorktreeRowView {
+    row: WorktreeRow,
+    theme: DesktopTheme,
+    handlers: WorktreeHandlers,
+    paints: u64,
+}
+
+impl WorktreeRowView {
+    fn new(row: WorktreeRow, theme: DesktopTheme, handlers: WorktreeHandlers) -> Self {
+        Self {
+            row,
+            theme,
+            handlers,
+            paints: 0,
+        }
+    }
+
+    fn set_row(&mut self, row: &WorktreeRow, cx: &mut Context<Self>) {
+        if self.row != *row {
+            self.row = row.clone();
+            cx.notify();
+        }
+    }
+
+    fn set_theme(&mut self, theme: DesktopTheme, cx: &mut Context<Self>) {
+        self.theme = theme;
+        cx.notify();
+    }
+
+    /// The row that the view shows.
+    #[must_use]
+    pub fn row(&self) -> &WorktreeRow {
+        &self.row
+    }
+
+    /// The number of times that the row rendered.
+    #[must_use]
+    pub fn paints(&self) -> u64 {
+        self.paints
+    }
+}
+
+impl Render for WorktreeRowView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.paints += 1;
+        let painter = SidebarPainter {
+            theme: &self.theme,
+            turning: !cx.reduce_motion(),
+        };
+        painter.worktree_row(&self.row, &self.handlers)
     }
 }
 
@@ -426,7 +618,8 @@ impl SidebarPainter<'_> {
         let metrics = theme.metrics();
         let space_1 = theme.length(LengthToken::Space1);
         let space_2 = theme.length(LengthToken::Space2);
-        let indent = metrics.padding - space_1 + theme.length(LengthToken::Space4) * SESSION_LEVEL;
+        let indent =
+            metrics.padding - space_1 + theme.length(LengthToken::Space4) * f32::from(row.level);
         let session_id = row.session_id.clone();
         let on_row = handlers.on_row.clone();
         let context_target = MenuTarget::Session {
@@ -489,6 +682,125 @@ impl SidebarPainter<'_> {
             })
             .child(self.tail(row, space_2, handlers))
             .into_any_element()
+    }
+
+    /// A worktree row: the slot, the name, and below the name the branch.
+    /// The caret replaces the slot content below the pointer.
+    fn worktree_row(&self, row: &WorktreeRow, handlers: &WorktreeHandlers) -> AnyElement {
+        let theme = self.theme;
+        let metrics = theme.metrics();
+        let space_1 = theme.length(LengthToken::Space1);
+        let space_2 = theme.length(LengthToken::Space2);
+        let path = row.path.clone();
+        let on_toggle = handlers.on_toggle.clone();
+        let context_target = MenuTarget::Worktree {
+            path: row.path.clone(),
+        };
+        let on_context = handlers.on_context.clone();
+        let hover = theme.color(ColorToken::FillHover);
+        div()
+            .id(gpui::ElementId::Name(
+                format!("worktree-{}", row.path).into(),
+            ))
+            .group(WORKTREE_GROUP)
+            .flex()
+            .flex_none()
+            .items_center()
+            .w_full()
+            .h(metrics.two_line_row_height)
+            .pl(metrics.padding - space_1)
+            .pr(space_1)
+            .rounded(theme.length(LengthToken::RadiusButton))
+            .hover(move |style| style.bg(hover))
+            .on_click(move |_, window, cx| on_toggle(&path, window, cx))
+            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                on_context(&(context_target.clone(), event.position), window, cx);
+            })
+            .child(self.disclosure(row))
+            .child(div().w(space_1).flex_none())
+            .child(self.worktree_lines(row))
+            .when_some(row.closed, |row_box, (_, count)| {
+                row_box.child(
+                    self.tail_text(ColorToken::TextMuted)
+                        .flex_none()
+                        .ml(space_2)
+                        .child(format!("+{count}")),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// The slot of a worktree: empty when open, the aggregate state when
+    /// closed; the caret in both cases below the pointer.
+    fn disclosure(&self, row: &WorktreeRow) -> impl IntoElement {
+        let caret = if row.open { Mark::Open } else { Mark::Closed };
+        let side = self.theme.length(LengthToken::SizeIcon);
+        let at_rest = row.closed.map(|(state, _)| Mark::State(state));
+        div()
+            .relative()
+            .flex_none()
+            .size(side)
+            .when_some(at_rest, |slot, state| {
+                slot.child(
+                    div()
+                        .absolute()
+                        .size(side)
+                        .group_hover(WORKTREE_GROUP, |style| style.invisible())
+                        .child(self.slot(state)),
+                )
+            })
+            .child(
+                div()
+                    .absolute()
+                    .size(side)
+                    .invisible()
+                    .group_hover(WORKTREE_GROUP, |style| style.visible())
+                    .child(self.slot(caret)),
+            )
+    }
+
+    /// The name, and the line of the branch below it.
+    fn worktree_lines(&self, row: &WorktreeRow) -> impl IntoElement {
+        let theme = self.theme;
+        let space_1 = theme.length(LengthToken::Space1);
+        let branch = row.branch.clone().unwrap_or_else(|| DETACHED.to_owned());
+        let branch_line = if row.changed {
+            format!("{branch} · {CHANGED}")
+        } else {
+            branch
+        };
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .justify_center()
+            .child(
+                self.text(TextStyle::Title, ColorToken::TextPrimary)
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .child(row.name.clone()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(space_1)
+                    .min_w_0()
+                    .child(mark(
+                        Mark::Branch,
+                        theme.font_size(TextStyle::Meta),
+                        theme,
+                        false,
+                    ))
+                    .child(
+                        self.text(TextStyle::Meta, ColorToken::TextMuted)
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(branch_line),
+                    ),
+            )
     }
 
     /// The closed children (the glyph of the most urgent one and "+N"), then

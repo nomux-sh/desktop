@@ -185,6 +185,11 @@ impl Workbench {
             Self::handler(cx, |workbench, id: &String, window, cx| {
                 workbench.click_session(id, window, cx);
             });
+        let on_worktree: ClickHandler<String> =
+            Self::handler(cx, |workbench, path: &String, window, cx| {
+                workbench.selection.toggle_worktree(path);
+                workbench.refresh(window, cx);
+            });
         let on_new: ClickHandler<()> =
             Self::handler(cx, |workbench, (): &(), _, _| workbench.new_session());
         let on_context: ContextHandler = Self::handler(
@@ -245,7 +250,8 @@ impl Workbench {
             }),
             sidebar: cx.new(|cx| {
                 let mut sidebar = SidebarView::new(theme, on_row, on_new, on_context)
-                    .with_status_off(on_status_off);
+                    .with_status_off(on_status_off)
+                    .on_worktree(on_worktree);
                 sidebar.set_header_start(header_start, cx);
                 sidebar
             }),
@@ -472,6 +478,7 @@ impl Workbench {
                 }
             }
             HostUpdate::AgentTree(tree) => self.host.set_agent_tree(tree),
+            HostUpdate::Worktrees(worktrees) => self.host.set_worktrees(worktrees),
             HostUpdate::Event(event) => {
                 let reload = self.host.apply_event(&event);
                 self.notify(&event, window, cx);

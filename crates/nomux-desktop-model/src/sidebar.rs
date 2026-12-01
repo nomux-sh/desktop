@@ -1,13 +1,15 @@
-//! The content of the sidebar: the header and one row for each session of
-//! the shown Project.
+//! The content of the sidebar: the header, the worktree rows and one row
+//! for each session of the shown Project.
 //!
-//! The protocol has no worktrees yet. Thus the rows are the Sessions of the
-//! Project, at level 1 of the tree of the specification, without a worktree
-//! row above them.
+//! A Project with two worktrees or more shows a row for each worktree, and
+//! the sessions of an open worktree below it (level 1). A Project with one
+//! worktree, or none, shows its sessions at level 1 without a worktree row.
 
 use std::path::Path;
 
-use nomux_client::{AgentRun, Session, SessionState, Sourced, StatusSource};
+use nomux_client::{
+    AgentRun, Session, SessionState, Sourced, StatusSource, Worktree, WorktreeFlag,
+};
 
 use crate::age::format_age;
 use crate::agent_onboarding::agent_tool;
@@ -16,6 +18,7 @@ use crate::glyph_state::GlyphState;
 use crate::host_state::HostState;
 use crate::selection::{ProjectView, Selection};
 use crate::tabs::Tabs;
+use crate::tree;
 
 /// The header and the rows of the sidebar.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,7 +27,13 @@ pub struct SidebarContent {
     pub title: String,
     /// The number of rows that need the user.
     pub needs_you: usize,
-    /// The rows: the sessions that need the user first.
+    /// The worktree rows, in the sequence of the daemon. Empty if the
+    /// Project has less than two worktrees.
+    pub worktrees: Vec<WorktreeRow>,
+    /// The session rows that show: the sessions that are in no worktree
+    /// first, then the sessions of each open worktree, in the sequence of
+    /// `worktrees`. In a worktree, the sessions that need the user come
+    /// first.
     pub rows: Vec<SessionRow>,
     /// The attention list: the sessions of all Projects that need the user,
     /// are done and not seen, or work. Empty hides the section.
@@ -40,11 +49,45 @@ pub enum SessionKind {
     Shell,
 }
 
+/// One worktree row: two lines, the name and the branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorktreeRow {
+    /// The path of the worktree: its identity.
+    pub path: String,
+    /// The name: the last component of the path.
+    pub name: String,
+    /// The branch, `None` for a detached `HEAD`.
+    pub branch: Option<String>,
+    /// `true` if the worktree has changes that are not committed. The
+    /// protocol has no count of them.
+    pub changed: bool,
+    /// `true` if the sessions of the worktree show below the row.
+    pub open: bool,
+    /// The most urgent state of the sessions and their number, for the slot
+    /// and the tail of a closed worktree. `None` if it is open or has no
+    /// session.
+    pub closed: Option<(GlyphState, usize)>,
+}
+
+impl WorktreeRow {
+    /// `true` if the row shows the working glyph: the glyph turns.
+    #[must_use]
+    pub fn animates(&self) -> bool {
+        self.closed
+            .is_some_and(|(state, _)| state == GlyphState::Working)
+    }
+}
+
 /// One Session row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionRow {
     /// The session identifier.
     pub session_id: String,
+    /// The tree level of the row: 0 for a session that is in no worktree
+    /// when worktree rows show, else 1.
+    pub level: u8,
+    /// The path of the worktree that holds the session.
+    pub worktree: Option<String>,
     /// What runs in the session.
     pub kind: SessionKind,
     /// The glyph in the slot.
@@ -113,26 +156,32 @@ pub fn sidebar_with_unset_tools(
         ProjectView::Project(id) => host.workspace().tree.get(id)?.name.clone(),
         ProjectView::Unassigned => UNASSIGNED_TITLE.to_owned(),
     };
-    let rows: Vec<SessionRow> = ordered_sessions(host, view)
-        .into_iter()
-        .map(|session| {
-            let context = RowContext {
-                now_ms,
-                home,
-                selection,
-                tabs,
-                unset_tools,
-            };
-            session_row(session, host.run(&session.id), &context)
-        })
-        .collect();
-    let needs_you = rows
+    let context = RowContext {
+        now_ms,
+        home,
+        selection,
+        tabs,
+        unset_tools,
+    };
+    let sessions = ordered_sessions(host, view);
+    let needs_you = sessions
         .iter()
-        .filter(|row| row.state == GlyphState::NeedsYou)
+        .filter(|session| {
+            GlyphState::of_session(session, host.run(&session.id)) == GlyphState::NeedsYou
+        })
         .count();
+    let worktrees = view
+        .project_id()
+        .map(|id| host.worktrees_of(id))
+        .filter(|worktrees| worktrees.len() >= 2);
+    let (worktree_rows, rows) = match worktrees {
+        Some(worktrees) => tree_rows(host, worktrees, sessions, &context),
+        None => (Vec::new(), flat_rows(host, &sessions, &context)),
+    };
     Some(SidebarContent {
         title,
         needs_you,
+        worktrees: worktree_rows,
         rows,
         attention: attention_rows(
             host,
@@ -145,6 +194,59 @@ pub fn sidebar_with_unset_tools(
             },
         ),
     })
+}
+
+fn flat_rows(host: &HostState, sessions: &[&Session], context: &RowContext<'_>) -> Vec<SessionRow> {
+    sessions
+        .iter()
+        .map(|session| session_row(session, host.run(&session.id), context))
+        .collect()
+}
+
+/// The worktree rows and the session rows of a Project with worktree rows.
+fn tree_rows(
+    host: &HostState,
+    worktrees: &[Worktree],
+    sessions: Vec<&Session>,
+    context: &RowContext<'_>,
+) -> (Vec<WorktreeRow>, Vec<SessionRow>) {
+    let placement = tree::place(worktrees, sessions);
+    let mut rows: Vec<SessionRow> = flat_rows(host, &placement.loose, context)
+        .into_iter()
+        .map(|row| SessionRow { level: 0, ..row })
+        .collect();
+    let mut worktree_rows = Vec::with_capacity(worktrees.len());
+    for (worktree, held) in worktrees.iter().zip(&placement.held) {
+        let open = context.selection.is_worktree_open(&worktree.path);
+        let held_rows = flat_rows(host, held, context);
+        worktree_rows.push(worktree_row(worktree, open, &held_rows));
+        if open {
+            rows.extend(held_rows.into_iter().map(|row| SessionRow {
+                worktree: Some(worktree.path.clone()),
+                ..row
+            }));
+        }
+    }
+    (worktree_rows, rows)
+}
+
+fn worktree_row(worktree: &Worktree, open: bool, held: &[SessionRow]) -> WorktreeRow {
+    let closed = if open {
+        None
+    } else {
+        GlyphState::most_urgent(held.iter().map(|row| row.state)).map(|state| (state, held.len()))
+    };
+    WorktreeRow {
+        path: worktree.path.clone(),
+        name: Path::new(&worktree.path).file_name().map_or_else(
+            || worktree.path.clone(),
+            |name| name.to_string_lossy().into_owned(),
+        ),
+        branch: worktree.branch.clone(),
+        changed: worktree.flags.contains(&WorktreeFlag::Dirty),
+        open,
+        closed,
+    }
 }
 
 /// The rows of the attention list, in its order. A row has the anatomy of a
@@ -219,6 +321,8 @@ fn session_row(session: &Session, run: Option<&AgentRun>, context: &RowContext<'
     });
     SessionRow {
         session_id: session.id.clone(),
+        level: 1,
+        worktree: None,
         kind,
         state: GlyphState::of_session(session, run),
         name,
