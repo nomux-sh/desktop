@@ -11,11 +11,14 @@
 //! worktree row before the frame, because a screenshot of the screen is not
 //! possible without a permission. The option `--capture-close-worktrees`
 //! closes each worktree before the frame.
+//!
+//! The option `--capture-settings` opens the settings window before the
+//! frame, and the frame is the one of the settings window.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use gpui::{AsyncWindowContext, Entity};
+use gpui::{AnyWindowHandle, AsyncWindowContext, Entity};
 
 use crate::terminal_tab::TerminalTab;
 
@@ -52,11 +55,12 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 const SETTLE: Duration = Duration::from_secs(1);
 
 /// Waits for the text of `tab`, calls `before_frame`, writes the frame to
-/// `file` and ends the application.
+/// `file` and ends the application. The frame is the one of the window that
+/// `before_frame` returns, or else the one of the main window.
 pub async fn run(
     file: PathBuf,
     tab: impl Fn(&mut AsyncWindowContext) -> Option<Entity<TerminalTab>>,
-    before_frame: impl FnOnce(&mut AsyncWindowContext),
+    before_frame: impl FnOnce(&mut AsyncWindowContext) -> Option<AnyWindowHandle>,
     cx: &mut AsyncWindowContext,
 ) {
     let started = Instant::now();
@@ -75,9 +79,14 @@ pub async fn run(
             .timer(Duration::from_millis(50))
             .await;
     }
-    before_frame(cx);
+    let shown = before_frame(cx);
     cx.background_executor().timer(SETTLE).await;
-    let image = cx.update(|window, _| window.render_to_image());
+    let image = match shown {
+        Some(handle) => cx
+            .update(|_, cx| handle.update(cx, |_, window, _| window.render_to_image()))
+            .and_then(|image| image),
+        None => cx.update(|window, _| window.render_to_image()),
+    };
     match image {
         Ok(Ok(image)) => {
             if let Err(error) = image.save(&file) {

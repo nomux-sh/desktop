@@ -12,7 +12,7 @@ Version 0.1.0 is the first pre-release. Versions earlier than 1.0.0 are pre-rele
 
 - One window with the project rail, the sidebar of the selected Project, and terminal tabs: a tab for each open session, the platform shortcuts to open, close, switch and move tabs, and the same tabs at the next start ([Tabs](docs/architecture.md#tabs)).
 - The client connects to the daemon of the local host and starts it if it does not run.
-- The menu bar of macOS: nomux (About, Settings..., Hide, Quit), File (New Session, New Session in Project..., Add Project..., Close Tab), Edit (Copy, Paste, Select All), View (Toggle Sidebar, Next Tab, Previous Tab), Window (Minimize, Zoom) and Help (Documentation). Cmd-Q quits the application, and so does the close button of the last window. The sessions continue in the daemon. Settings... shows the configuration file of nomux in the file manager ([Menus and dialogs](docs/architecture.md#menus-and-dialogs)).
+- The menu bar of macOS: nomux (About, Settings..., Hide, Quit), File (New Session, New Session in Project..., Add Project..., Close Tab), Edit (Copy, Paste, Select All), View (Toggle Sidebar, Next Tab, Previous Tab), Window (Minimize, Zoom) and Help (Documentation). Cmd-Q quits the application, and so does the close button of the last window. The sessions continue in the daemon. Settings... (Cmd-,) opens the settings window: the appearance, the notifications, the check for updates and the status of the agent tools ([Settings window](docs/architecture.md#settings-window)).
 - Add Project: a folder dialog of the system (Cmd-O, the `+` at the bottom of the rail, or the button of the empty state) adds the folder as a Project and selects it.
 - Context menus (right click): a Session row (open in tab, rename, close tab, kill with a question), a tab (close, close others) and a worktree row (new session) and a Project tile (new session, remove from sidebar). A row with an open tab has a small mark.
 - The rail: Projects and Groups in the sequence of the user, Groups that open in place, the label rule of a project tile, the aggregate state of a closed Group, the selection bar.
@@ -30,7 +30,7 @@ Version 0.1.0 is the first pre-release. Versions earlier than 1.0.0 are pre-rele
 ### What is not built yet
 
 - The count of the changed files in a worktree row: the protocol only says that a worktree has changes that are not committed.
-- Splits, a settings window, the agent view, diffs, extensions, remote hosts, Linux packages (`.deb`, `.rpm`), a notarised macOS image, automatic updates, Windows.
+- Splits, the agent view, diffs, extensions, remote hosts, Linux packages (`.deb`, `.rpm`), a notarised macOS image, automatic updates, Windows.
 - The kitty keyboard protocol: keys use the xterm encoding. The application keypad mode: GPUI does not tell a keypad key from the same key of the main block, thus keypad keys send the bytes of the main keys.
 - The foreground program of a shell session (the protocol has no such field: a row shows the program of the command, and the tool that an adapter or the daemon reports), the shell chips and the team roster of the tab bar, the hover actions of a row, the tooltips, the expanded rail, the motion of a Group that opens, child rows of an agent, the compact density.
 - A session that the CLI starts or ends outside the client appears or goes away only at the next event of the host: the protocol has no event for it (nomux-sh/proto#23).
@@ -85,7 +85,7 @@ The app asks GitHub for a newer release when it starts, then at most one time in
 
 - macOS: **Update** tells what happens to your sessions ("All 7 sessions keep running."), then downloads the disk image of your architecture, checks its SHA-256 against `SHA256SUMS` of the release, replaces `nomux.app` where it is installed and starts the new version. If the new version does not start, the old one is put back. The new version starts without the first-run steps above: the app downloads the file, thus the file has no quarantine attribute, and the app never removes one.
 - Linux: **Update** opens the release page. Replace the archive by hand.
-- To stop the automatic check, add this line to the settings file (`~/Library/Application Support/sh.nomux.desktop/settings` on macOS, `~/.config/nomux-desktop/settings` on Linux). The app then makes no request.
+- To stop the automatic check, turn it off in Settings..., or add this line to the settings file (`~/Library/Application Support/sh.nomux.desktop/settings` on macOS, `~/.config/nomux-desktop/settings` on Linux). The app then makes no request.
 
 ```
 updates.check = off

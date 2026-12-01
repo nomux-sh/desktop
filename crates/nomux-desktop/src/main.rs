@@ -18,6 +18,8 @@
 //!   context menu in the frame.
 //! - `--capture-close-worktrees`: with `--capture`, closes each worktree in
 //!   the frame.
+//! - `--capture-settings`: with `--capture`, the frame is the settings
+//!   window.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -39,6 +41,8 @@ struct Options {
     capture_menu: Option<nomux_desktop::capture::CaptureMenu>,
     #[cfg(feature = "frame-capture")]
     capture_close_worktrees: bool,
+    #[cfg(feature = "frame-capture")]
+    capture_settings: bool,
 }
 
 fn parse_options() -> Result<Options, String> {
@@ -54,6 +58,8 @@ fn parse_options() -> Result<Options, String> {
         capture_menu: None,
         #[cfg(feature = "frame-capture")]
         capture_close_worktrees: false,
+        #[cfg(feature = "frame-capture")]
+        capture_settings: false,
     };
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
@@ -98,6 +104,8 @@ fn parse_options() -> Result<Options, String> {
             }
             #[cfg(feature = "frame-capture")]
             "--capture-close-worktrees" => options.capture_close_worktrees = true,
+            #[cfg(feature = "frame-capture")]
+            "--capture-settings" => options.capture_settings = true,
             other => return Err(format!("unknown argument `{other}`")),
         }
     }
@@ -184,6 +192,15 @@ fn main() -> ExitCode {
                                         workbench.open_menu_for_capture(menu, cx);
                                     });
                                 }
+                                if options.capture_settings {
+                                    return handle
+                                        .update(cx, |workbench, window, cx| {
+                                            workbench.open_settings_for_capture(window, cx)
+                                        })
+                                        .ok()
+                                        .flatten();
+                                }
+                                None
                             },
                             cx,
                         )

@@ -22,6 +22,7 @@ pub mod measure;
 pub mod reduced_motion;
 mod rename_dialog;
 mod settings;
+mod settings_window;
 mod tab_bar;
 mod tab_state;
 mod terminal_tab;
@@ -37,10 +38,11 @@ use gpui::{
 
 pub use app_menu::install_menus;
 pub use host_connection::{HostConnection, HostRequest, HostUpdate};
+pub use nomux_desktop_model::appearance::Appearance;
 use nomux_desktop_theme::DesktopTheme;
 pub use terminal_tab::{Copy, Paste, SelectAll, TerminalTab};
 pub use update::{STARTED_OPTION, confirm_start};
-pub use workbench::{Appearance, Workbench};
+pub use workbench::Workbench;
 
 use crate::measure::Measurement;
 
@@ -56,7 +58,7 @@ actions!(
         About,
         /// Asks for a newer version of the application and tells the result.
         CheckForUpdates,
-        /// Shows the configuration file of nomux in the file manager.
+        /// Opens the settings window.
         OpenSettings,
         /// Hides the application.
         Hide,

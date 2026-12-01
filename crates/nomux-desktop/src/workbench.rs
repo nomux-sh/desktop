@@ -5,6 +5,7 @@
 //! menus, the menu bar and the dialogs ask for.
 
 mod commands;
+mod settings_window;
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -17,6 +18,7 @@ use gpui::{
     Styled, Subscription, SystemNotification, Task, Window, WindowAppearance, div,
 };
 use nomux_client::HostEvent;
+use nomux_desktop_model::appearance::Appearance;
 use nomux_desktop_model::attention::{attention, next_needing_you};
 use nomux_desktop_model::connection::Link;
 use nomux_desktop_model::menu::{MenuCommand, MenuEntry, MenuTarget};
@@ -42,24 +44,12 @@ use crate::{
     About, ActivateLastTab, ActivateTab1, ActivateTab2, ActivateTab3, ActivateTab4, ActivateTab5,
     ActivateTab6, ActivateTab7, ActivateTab8, AddProject, CheckForUpdates, CloseTab,
     JumpToAttention, Minimize, MoveTabLeft, MoveTabRight, NewSession, NewSessionInProject, NextTab,
-    PreviousTab, SetUpAgentStatus, ToggleSidebar, Zoom, about,
+    OpenSettings, PreviousTab, SetUpAgentStatus, ToggleSidebar, Zoom, about,
 };
 use crate::{settings, title_bar};
 
 /// The key context of the window, for the key bindings of the tabs.
 pub(crate) const KEY_CONTEXT: &str = "Workbench";
-
-/// The appearance of the window: from the system, or fixed by the option
-/// `--appearance`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Appearance {
-    /// Follow the system.
-    System,
-    /// Always dark.
-    Dark,
-    /// Always light.
-    Light,
-}
 
 /// The interval of the check of the ages in the sidebar: the shortest age
 /// step is one minute.
@@ -87,7 +77,11 @@ struct OpenMenu {
 /// The root view.
 pub struct Workbench {
     theme: DesktopTheme,
+    /// The appearance of this run: the option `--appearance`, or else the
+    /// choice in the settings file.
     appearance: Appearance,
+    /// The option `--appearance`; [`Appearance::System`] if it is not set.
+    fixed_appearance: Appearance,
     host: HostState,
     selection: Selection,
     connection: HostConnection,
@@ -123,6 +117,7 @@ pub struct Workbench {
     on_dismiss: ClickHandler<()>,
     rename: Option<Entity<RenameDialog>>,
     update_notice: Entity<UpdateNotice>,
+    settings_window: Option<settings_window::OpenSettingsWindow>,
     measurement: Option<Measurement>,
     _tasks: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -138,6 +133,8 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let fixed_appearance = appearance;
+        let appearance = fixed_appearance.or_chosen(settings::appearance());
         let updates_task = cx.spawn_in(window, async move |workbench, cx| {
             while let Some(update) = updates.recv().await {
                 let applied = workbench.update_in(cx, |workbench, window, cx| {
@@ -236,6 +233,7 @@ impl Workbench {
         Self {
             theme,
             appearance,
+            fixed_appearance,
             host: HostState::default(),
             selection: Selection::default(),
             connection,
@@ -273,6 +271,7 @@ impl Workbench {
             on_dismiss,
             rename: None,
             update_notice: cx.new(|cx| UpdateNotice::new(theme, cx)),
+            settings_window: None,
             measurement,
             _tasks: vec![updates_task, ages_task],
             _subscriptions: subscriptions,
@@ -454,6 +453,7 @@ impl Workbench {
             .update(cx, |notice, cx| notice.set_theme(theme, cx));
         self.onboarding
             .update(cx, |onboarding, cx| onboarding.set_theme(theme, cx));
+        self.share_theme(cx);
         cx.notify();
     }
 
@@ -976,6 +976,9 @@ impl Render for Workbench {
                 workbench
                     .update_notice
                     .update(cx, |notice, cx| notice.check_now(window, cx));
+            }))
+            .on_action(cx.listener(|workbench, _: &OpenSettings, window, cx| {
+                workbench.open_settings(window, cx);
             }))
             .on_action(cx.listener(|_, _: &Minimize, window, _| window.minimize_window()))
             .on_action(cx.listener(|_, _: &Zoom, window, _| window.zoom_window()))
