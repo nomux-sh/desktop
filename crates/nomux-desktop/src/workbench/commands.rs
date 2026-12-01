@@ -224,6 +224,35 @@ impl Workbench {
         .detach();
     }
 
+    /// Asks "Trust this key?" in a dialog of the system. The question repeats
+    /// the fingerprint. Only the answer "Trust key" sends it to the host
+    /// thread, which adds the key to the known hosts of the user.
+    pub(super) fn confirm_trust_key(
+        &mut self,
+        host: HostId,
+        fingerprint: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &menu::trust_key_question(&self.hosts.display_name(&host), &fingerprint),
+            Some(menu::TRUST_KEY_DETAIL),
+            &["Cancel", "Trust key"],
+            cx,
+        );
+        cx.spawn_in(window, async move |workbench, cx| {
+            if answer.await == Ok(KILL_ANSWER) {
+                let _ = workbench.update(cx, |workbench, _| {
+                    workbench
+                        .connections
+                        .send(&host, HostRequest::TrustKey { fingerprint });
+                });
+            }
+        })
+        .detach();
+    }
+
     /// Shows the dialog that asks for the SSH destination of a new host.
     pub(super) fn open_add_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let workbench = cx.entity().downgrade();

@@ -9,9 +9,14 @@
 use std::mem;
 use std::time::SystemTime;
 
-use nomux_client::{BinarySource, Client, ClientError, Host, PendingHost, SshEnvironment};
+use nomux_client::{
+    BinarySource, Client, ClientError, Host, PendingHost, SshEnvironment, accept_host_key,
+};
 use nomux_desktop_model::connection::{RetryBackoff, slept};
-use nomux_desktop_model::{DaemonSupport, HostFinding, Reload, daemon_support};
+use nomux_desktop_model::{
+    ChangedHostKey, DaemonSupport, HostFinding, HostKeyProblem, Reload, UnknownHostKey,
+    daemon_support,
+};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::time::Instant;
 
@@ -148,6 +153,22 @@ impl Place {
         matches!(self, Self::Ssh(_))
     }
 
+    /// Adds the key with `fingerprint` to the known hosts of the user. The
+    /// library connects as far as the key and checks the fingerprint.
+    async fn trust_key(&self, fingerprint: &str) -> Result<(), ClientError> {
+        match self {
+            Self::Local(_) => Ok(()),
+            Self::Ssh(place) => {
+                accept_host_key(
+                    &place.destination,
+                    &SshEnvironment::of_process()?,
+                    fingerprint,
+                )
+                .await
+            }
+        }
+    }
+
     /// The user agreed to the install or the update of the host.
     fn consent_to_install(&mut self) {
         if let Self::Ssh(place) = self {
@@ -218,6 +239,13 @@ impl DaemonLink {
     /// reconnect.
     pub(crate) async fn handle(&mut self, request: HostRequest) {
         let result = match request {
+            HostRequest::TrustKey { fingerprint } => {
+                let trusted = self.place.trust_key(&fingerprint).await;
+                if trusted.is_ok() {
+                    self.connect_now();
+                }
+                trusted
+            }
             HostRequest::Install => {
                 self.place.consent_to_install();
                 self.connect_now();
@@ -256,7 +284,10 @@ impl DaemonLink {
     /// Connects, as the first attempt or as a retry.
     pub(crate) async fn try_connect(&mut self) {
         if let Err(error) = self.connect().await {
-            if self.place.is_remote() && !can_succeed_later(&error) {
+            if let Some(problem) = host_key_problem(&error) {
+                self.state = State::Blocked;
+                let _ = self.updates.send(HostUpdate::KeyProblem(problem));
+            } else if self.place.is_remote() && !can_succeed_later(&error) {
                 self.block(failure_text(&error));
             } else {
                 self.lose(failure_text(&error));
@@ -407,4 +438,34 @@ async fn forward_events(
 
 fn lose(losses: &UnboundedSender<Loss>, generation: u64, reason: String) {
     let _ = losses.send(Loss { generation, reason });
+}
+
+/// The refused host key that `error` reports, with the parts that the card
+/// shows.
+fn host_key_problem(error: &ClientError) -> Option<HostKeyProblem> {
+    match error {
+        ClientError::UnknownHostKey {
+            key_type,
+            fingerprint,
+            accept_command,
+            ..
+        } => Some(HostKeyProblem::Unknown(UnknownHostKey {
+            key_type: key_type.clone(),
+            fingerprint: fingerprint.clone(),
+            accept_command: accept_command.clone(),
+        })),
+        ClientError::ChangedHostKey {
+            key_type,
+            fingerprint,
+            file,
+            line,
+            ..
+        } => Some(HostKeyProblem::Changed(ChangedHostKey {
+            key_type: key_type.clone(),
+            fingerprint: fingerprint.clone(),
+            file: file.display().to_string(),
+            line: *line,
+        })),
+        _ => None,
+    }
 }

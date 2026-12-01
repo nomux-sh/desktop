@@ -12,7 +12,7 @@
 
 use std::time::{Duration, SystemTime};
 
-use crate::HostFinding;
+use crate::{HostFinding, HostKeyProblem};
 
 /// The pauses before the attempts to connect, in order. The last one repeats.
 const RETRY_PAUSES: [Duration; 4] = [
@@ -48,6 +48,9 @@ pub enum Link {
     /// may start: the programs of nomux are missing or older. Nothing is
     /// written on the host until the user presses the button.
     NeedsInstall(HostFinding),
+    /// The host sent a key that the client does not trust. The user decides
+    /// for an unknown key; a changed key stays refused.
+    KeyProblem(HostKeyProblem),
 }
 
 impl Link {

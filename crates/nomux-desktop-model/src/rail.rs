@@ -126,7 +126,7 @@ fn host_tile(entry: &HostEntry, label: String, selection: &Selection) -> RailTil
     let open = selection.host() == &entry.id;
     let lost = matches!(
         entry.link,
-        Link::Down { .. } | Link::Blocked { .. } | Link::NeedsInstall(_)
+        Link::Down { .. } | Link::Blocked { .. } | Link::NeedsInstall(_) | Link::KeyProblem(_)
     );
     let state = if lost {
         Some(GlyphState::Error)
