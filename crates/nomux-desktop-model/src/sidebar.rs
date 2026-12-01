@@ -63,9 +63,10 @@ pub struct WorktreeRow {
     pub name: String,
     /// The branch, `None` for a detached `HEAD`.
     pub branch: Option<String>,
-    /// `true` if the worktree has changes that are not committed. The
-    /// protocol has no count of them.
-    pub changed: bool,
+    /// What the row says of the changes that are not committed: "3
+    /// changes", "1 change", or "changes" if the daemon gives no count.
+    /// `None` if the worktree has none.
+    pub changes: Option<String>,
     /// `true` if the sessions of the worktree show below the row.
     pub open: bool,
     /// The most urgent state of the sessions and their number, for the slot
@@ -263,9 +264,24 @@ fn worktree_row(
             |name| name.to_string_lossy().into_owned(),
         ),
         branch: worktree.branch.clone(),
-        changed: worktree.flags.contains(&WorktreeFlag::Dirty),
+        changes: changes_text(worktree),
         open,
         closed,
+    }
+}
+
+/// The words for the changes of `worktree`. The count of the daemon wins:
+/// 0 says nothing. Without a count, the flag of a dirty worktree says
+/// "changes".
+fn changes_text(worktree: &Worktree) -> Option<String> {
+    match worktree.changed_files {
+        Some(0) => None,
+        Some(1) => Some("1 change".to_owned()),
+        Some(count) => Some(format!("{count} changes")),
+        None => worktree
+            .flags
+            .contains(&WorktreeFlag::Dirty)
+            .then(|| "changes".to_owned()),
     }
 }
 
