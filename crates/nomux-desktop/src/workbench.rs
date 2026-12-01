@@ -890,17 +890,27 @@ pub(crate) fn now_ms() -> u64 {
 }
 
 impl Workbench {
+    /// `true` while the lost-connection card shows: the rail and the sidebar
+    /// are dimmed like the main area.
+    fn connection_is_down(&self) -> bool {
+        matches!(self.link, Link::Down { .. })
+    }
+
     /// The rail, below the window buttons while the title bar line shows.
     fn rail_column(&self) -> impl IntoElement {
         let theme = &self.theme;
         let width = nomux_sidebar::rail_width(theme);
         div()
+            .relative()
             .flex_none()
             .flex()
             .flex_col()
             .w(width)
             .h_full()
             .bg(theme.color(ColorToken::SurfaceSunken))
+            .when(self.connection_is_down(), |column| {
+                column.child(card::dimming(theme))
+            })
             .when(self.title_bar_shown, |column| {
                 column.child(title_bar::drag_region(
                     div().flex_none().w_full().h(title_bar::height(theme)),
@@ -922,6 +932,9 @@ impl Workbench {
             // Not cached: a cached view that renders again renders each
             // cached view in it again. The rows in it are cached.
             .child(self.sidebar.clone())
+            .when(self.connection_is_down(), |column| {
+                column.child(card::dimming(&self.theme))
+            })
             .when(self.title_bar_shown, |column| {
                 column.child(title_bar::drag_region(
                     div()
