@@ -30,12 +30,10 @@ gpui = { package = "gpui-pre", version = "=0.3.14", default-features = false }
 # macOS (no Xcode Metal toolchain at build time).
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", default-features = false, features = ["wayland", "x11", "font-kit", "runtime_shaders"] }
 # The client side of the nomux protocol and the terminal state. Not on
-# crates.io: a revision of `main` after v0.5.0, with the query replies of the
-# holder (nomux-sh/nomux#121) and the worktree list (`Worktree.List`), which
-# v0.5.0 does not have. Move to the first tag that has them.
-nomux-client = { git = "https://github.com/nomux-sh/nomux", rev = "1635b097a2a477f84a6e39eec8b729bc6a7db796" }
-nomux-core = { git = "https://github.com/nomux-sh/nomux", rev = "1635b097a2a477f84a6e39eec8b729bc6a7db796" }
-nomux-term = { git = "https://github.com/nomux-sh/nomux", rev = "1635b097a2a477f84a6e39eec8b729bc6a7db796" }
+# crates.io: the revision of the tag v0.7.0. Move the three together.
+nomux-client = { git = "https://github.com/nomux-sh/nomux", rev = "53a4b0b5f4ef1a1bc7ca76f2dfa2e608b71de8ed" }
+nomux-core = { git = "https://github.com/nomux-sh/nomux", rev = "53a4b0b5f4ef1a1bc7ca76f2dfa2e608b71de8ed" }
+nomux-term = { git = "https://github.com/nomux-sh/nomux", rev = "53a4b0b5f4ef1a1bc7ca76f2dfa2e608b71de8ed" }
 # The design tokens and the shipped themes.
 nomux-theme = "=0.3.1"
 # The update check reads the JSON of the GitHub releases and the checksum of

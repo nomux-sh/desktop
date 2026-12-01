@@ -39,6 +39,7 @@ fn worktree(path: &str, branch: &str, is_main: bool) -> Worktree {
         tool: None,
         mark: nomux_client::Mark::None,
         trash_id: None,
+        changed_files: None,
     }
 }
 

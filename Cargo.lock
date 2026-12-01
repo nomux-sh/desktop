@@ -3877,8 +3877,8 @@ dependencies = [
 
 [[package]]
 name = "nomux-client"
-version = "0.5.0"
-source = "git+https://github.com/nomux-sh/nomux?rev=1635b097a2a477f84a6e39eec8b729bc6a7db796#1635b097a2a477f84a6e39eec8b729bc6a7db796"
+version = "0.7.0"
+source = "git+https://github.com/nomux-sh/nomux?rev=53a4b0b5f4ef1a1bc7ca76f2dfa2e608b71de8ed#53a4b0b5f4ef1a1bc7ca76f2dfa2e608b71de8ed"
 dependencies = [
  "flate2",
  "nomux-core",
@@ -3896,8 +3896,8 @@ dependencies = [
 
 [[package]]
 name = "nomux-core"
-version = "0.5.0"
-source = "git+https://github.com/nomux-sh/nomux?rev=1635b097a2a477f84a6e39eec8b729bc6a7db796#1635b097a2a477f84a6e39eec8b729bc6a7db796"
+version = "0.7.0"
+source = "git+https://github.com/nomux-sh/nomux?rev=53a4b0b5f4ef1a1bc7ca76f2dfa2e608b71de8ed#53a4b0b5f4ef1a1bc7ca76f2dfa2e608b71de8ed"
 dependencies = [
  "rustix",
  "toml_edit 0.25.21+spec-1.1.0",
@@ -3938,9 +3938,9 @@ dependencies = [
 
 [[package]]
 name = "nomux-proto"
-version = "0.15.0"
+version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "70c8874a0feb18a54ea7255dfe458878bbe66d6beff40c8153bdc42667656a2c"
+checksum = "772a5af8441ec1daa922e62225ab29d0c6170fb8113a4de17d65678731d8e88f"
 dependencies = [
  "prost",
 ]
@@ -3957,13 +3957,13 @@ dependencies = [
 
 [[package]]
 name = "nomux-status"
-version = "0.5.0"
-source = "git+https://github.com/nomux-sh/nomux?rev=1635b097a2a477f84a6e39eec8b729bc6a7db796#1635b097a2a477f84a6e39eec8b729bc6a7db796"
+version = "0.7.0"
+source = "git+https://github.com/nomux-sh/nomux?rev=53a4b0b5f4ef1a1bc7ca76f2dfa2e608b71de8ed#53a4b0b5f4ef1a1bc7ca76f2dfa2e608b71de8ed"
 
 [[package]]
 name = "nomux-term"
-version = "0.5.0"
-source = "git+https://github.com/nomux-sh/nomux?rev=1635b097a2a477f84a6e39eec8b729bc6a7db796#1635b097a2a477f84a6e39eec8b729bc6a7db796"
+version = "0.7.0"
+source = "git+https://github.com/nomux-sh/nomux?rev=53a4b0b5f4ef1a1bc7ca76f2dfa2e608b71de8ed#53a4b0b5f4ef1a1bc7ca76f2dfa2e608b71de8ed"
 dependencies = [
  "alacritty_terminal",
  "base64 0.23.1",
@@ -3991,10 +3991,11 @@ dependencies = [
 
 [[package]]
 name = "nomux-transport"
-version = "0.5.0"
-source = "git+https://github.com/nomux-sh/nomux?rev=1635b097a2a477f84a6e39eec8b729bc6a7db796#1635b097a2a477f84a6e39eec8b729bc6a7db796"
+version = "0.7.0"
+source = "git+https://github.com/nomux-sh/nomux?rev=53a4b0b5f4ef1a1bc7ca76f2dfa2e608b71de8ed#53a4b0b5f4ef1a1bc7ca76f2dfa2e608b71de8ed"
 dependencies = [
  "base64 0.23.1",
+ "getrandom 0.4.3",
  "hmac 0.13.0",
  "nomux-proto",
  "prost",

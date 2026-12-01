@@ -112,7 +112,7 @@ nomux ext rm nomux.agent-claude
 
 ### A daemon of a different version
 
-The client and the daemon agree on a protocol version when they connect. This version has the core of nomux 0.5.0 with the query replies of the holder (a revision of `main` after the tag `v0.5.0`).
+The client and the daemon agree on a protocol version when they connect. This version has the core of nomux 0.7.0 (the tag `v0.7.0`).
 
 - If a daemon of nomux 0.5.0 or later already runs (for example from Homebrew or `cargo install`), the client uses it, and the client and your terminal show the same sessions.
 - If the running daemon and the client have no common protocol version, the window shows the message of the daemon and the command that stops it: `nomux daemon stop`. The sessions continue without the daemon. Open the client again: it starts its own `nomuxd`.
