@@ -3917,7 +3917,7 @@ dependencies = [
  "nomux-term",
  "nomux-term-view",
  "serde_json",
- "sha2 0.11.2",
+ "sha2 0.11.3",
  "tokio",
 ]
 
