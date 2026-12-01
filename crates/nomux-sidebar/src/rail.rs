@@ -3,8 +3,8 @@
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, Context, Div, ElementId, Hsla, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Pixels, Render, StatefulInteractiveElement, Styled, Window, div,
+    AnyElement, AnyView, App, Context, Div, ElementId, Hsla, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, Pixels, Render, StatefulInteractiveElement, Styled, Window, div,
 };
 use nomux_desktop_model::menu::MenuTarget;
 use nomux_desktop_model::rail::{RailTile, TileKind, TileTarget};
@@ -12,6 +12,7 @@ use nomux_desktop_model::{ProjectRef, ProjectView};
 use nomux_desktop_theme::{ColorToken, DesktopTheme, LengthToken, TextStyle};
 
 use crate::glyph::{Mark, mark};
+use crate::tooltip::tooltip;
 use crate::{ClickHandler, ContextHandler};
 
 /// The width of the closed rail: the tile and `space.3` on each side.
@@ -164,12 +165,16 @@ impl RailPainter<'_> {
     fn tile(&self, tile: &RailTile, depth: usize) -> AnyElement {
         match &tile.kind {
             TileKind::OpenGroup { children, .. } => self.strip(tile, children, depth + 1),
-            TileKind::Host { name, online } => self.host_label(tile, name, *online),
+            TileKind::Host {
+                open: true,
+                children,
+                ..
+            } => self.strip(tile, children, depth + 1),
             _ => self.tile_box(tile, depth).into_any_element(),
         }
     }
 
-    /// An open Group: the strip behind its tile and its children.
+    /// An open Group or host: the strip behind its tile and its children.
     fn strip(&self, tile: &RailTile, children: &[RailTile], depth: usize) -> AnyElement {
         let theme = self.theme;
         let space_1 = theme.length(LengthToken::Space1);
@@ -232,6 +237,7 @@ impl RailPainter<'_> {
                     on_context(&(target.clone(), event.position), window, cx);
                 }
             })
+            .tooltip(self.tooltip(tile))
             .child(self.face(tile));
         if tile.selected {
             tile_box = tile_box.child(self.selection_bar(space_3 - inset));
@@ -245,9 +251,26 @@ impl RailPainter<'_> {
             TileKind::OpenGroup { .. } => {
                 tile_box = tile_box.child(self.corner_mark(Mark::Open, false));
             }
-            TileKind::Host { .. } => {}
+            TileKind::Host { state, open, .. } => {
+                if let Some(state) = state {
+                    tile_box = tile_box.child(self.corner_mark(Mark::State(*state), true));
+                }
+                if *open {
+                    tile_box = tile_box.child(self.corner_mark(Mark::Open, false));
+                }
+            }
         }
         tile_box
+    }
+
+    /// The full name of the tile. A host also shows its address, if the
+    /// name is not the address.
+    fn tooltip(&self, tile: &RailTile) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+        let detail = match &tile.kind {
+            TileKind::Host { address, .. } if *address != tile.name => Some(address.as_str()),
+            _ => None,
+        };
+        tooltip(self.theme, &tile.name, detail)
     }
 
     fn face(&self, tile: &RailTile) -> AnyElement {
@@ -261,48 +284,8 @@ impl RailPainter<'_> {
             TileKind::Project { label, .. } => self.label(label, label_color),
             TileKind::OpenGroup { initial, .. } => self.label(initial, label_color),
             TileKind::ClosedGroup { grid, .. } => self.mini_grid(grid),
-            TileKind::Host { name, .. } => self.label(name, label_color),
+            TileKind::Host { label, .. } => self.label(label, label_color),
         }
-    }
-
-    /// The label of a host: one quiet line above its tiles. A host that is
-    /// not connected is dimmer; the selected host is brighter.
-    fn host_label(&self, tile: &RailTile, name: &str, online: bool) -> AnyElement {
-        let theme = self.theme;
-        let font = theme.font(TextStyle::Meta);
-        let color = match (tile.selected, online) {
-            (true, _) => ColorToken::TextPrimary,
-            (false, true) => ColorToken::TextSecondary,
-            (false, false) => ColorToken::TextMuted,
-        };
-        let target = tile.target.clone();
-        let on_click = self.handlers.on_click.clone();
-        let on_context = self.handlers.on_context.clone();
-        let context_target = match &tile.target {
-            TileTarget::Host(host) if !host.is_local() => Some(MenuTarget::Host(host.clone())),
-            _ => None,
-        };
-        div()
-            .id(element_id(&tile.target))
-            .flex_none()
-            .w_full()
-            .px(theme.length(LengthToken::Space1))
-            .pt(theme.length(LengthToken::Space1))
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .text_ellipsis()
-            .text_center()
-            .font_family(font.family)
-            .text_size(theme.font_size(TextStyle::Meta))
-            .text_color(theme.color(color))
-            .on_click(move |_, window, cx| on_click(&target, window, cx))
-            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
-                if let Some(target) = &context_target {
-                    on_context(&(target.clone(), event.position), window, cx);
-                }
-            })
-            .child(name.to_owned())
-            .into_any_element()
     }
 
     fn label(&self, text: &str, color: Hsla) -> AnyElement {
@@ -402,14 +385,16 @@ fn element_id(target: &TileTarget) -> ElementId {
         TileTarget::Project(host, view) => ElementId::Name(
             format!(
                 "project-{}-{}",
-                host.name(),
+                host.destination().unwrap_or("local"),
                 view.project_id().unwrap_or("~")
             )
             .into(),
         ),
         TileTarget::Group(host, id) => {
-            ElementId::Name(format!("group-{}-{id}", host.name()).into())
+            ElementId::Name(format!("group-{}-{id}", host.destination().unwrap_or("local")).into())
         }
-        TileTarget::Host(host) => ElementId::Name(format!("host-{}", host.name()).into()),
+        TileTarget::Host(host) => {
+            ElementId::Name(format!("host-{}", host.destination().unwrap_or("local")).into())
+        }
     }
 }

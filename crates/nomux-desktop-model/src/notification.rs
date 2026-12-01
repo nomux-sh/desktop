@@ -210,19 +210,24 @@ fn title(run: &AgentRun, host: &HostState) -> String {
         .unwrap_or_else(|| "Session".to_owned())
 }
 
+/// The words for work that waits for the user, with the reason if a source
+/// says it.
+pub(crate) fn needs_you_text(kind: Option<NeedsYouKind>) -> &'static str {
+    match kind {
+        Some(NeedsYouKind::Permission) => "Waiting for a permission",
+        Some(NeedsYouKind::Question) => "Has a question",
+        Some(NeedsYouKind::Auth) => "Needs a login",
+        Some(NeedsYouKind::Prompt) | None => "Needs you",
+    }
+}
+
 /// The message of the run, else a text for the state.
 fn body(run: &AgentRun, kind: NoticeKind) -> String {
     if let Some(message) = &run.status.message {
         return message.value.clone();
     }
     match (kind, run.status.state) {
-        (NoticeKind::NeedsYou, AgentState::NeedsYou(Some(NeedsYouKind::Permission))) => {
-            "Waiting for a permission"
-        }
-        (NoticeKind::NeedsYou, AgentState::NeedsYou(Some(NeedsYouKind::Question))) => {
-            "Has a question"
-        }
-        (NoticeKind::NeedsYou, AgentState::NeedsYou(Some(NeedsYouKind::Auth))) => "Needs a login",
+        (NoticeKind::NeedsYou, AgentState::NeedsYou(wait)) => needs_you_text(wait),
         (NoticeKind::NeedsYou, _) => "Needs you",
         (NoticeKind::Done, _) => "Done",
     }

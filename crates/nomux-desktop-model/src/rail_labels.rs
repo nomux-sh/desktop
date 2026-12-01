@@ -22,6 +22,18 @@ pub(crate) fn project_labels(tree: &WorkspaceTree) -> HashMap<String, String> {
     labels
 }
 
+/// The label of each host of `names`: the same two characters as a Project
+/// tile has, and no label twice.
+#[must_use]
+pub(crate) fn host_labels<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut used: Vec<String> = Vec::new();
+    for name in names {
+        let label = free_label(&words(name), &used);
+        used.push(label);
+    }
+    used
+}
+
 /// Gives a label to each Project in the Group `parent`.
 fn label_siblings(
     tree: &WorkspaceTree,

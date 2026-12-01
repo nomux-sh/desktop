@@ -14,7 +14,7 @@ use nomux_desktop_model::{HostId, ProjectRef, ProjectView, SessionRef, project_n
 use super::{OpenMenu, Workbench};
 use crate::add_host_dialog::AddHostDialog;
 use crate::host_connection::HostRequest;
-use crate::rename_dialog::{CancelHandler, RenameDialog, SubmitHandler};
+use crate::rename_dialog::{CancelHandler, DialogText, RenameDialog, SubmitHandler};
 
 impl Workbench {
     /// Shows the context menu of `target` at `position`.
@@ -60,6 +60,7 @@ impl Workbench {
         match command {
             MenuCommand::OpenInTab(session) => self.open_in_tab(&session, window, cx),
             MenuCommand::RenameSession(session) => self.ask_new_name(&session, window, cx),
+            MenuCommand::RenameHost(host) => self.ask_host_name(&host, window, cx),
             MenuCommand::CloseTab(session) => {
                 self.tabs.tabs_mut().close(&session);
                 self.follow_active_tab(window, cx);
@@ -208,7 +209,7 @@ impl Workbench {
     fn confirm_remove_host(&mut self, host: HostId, window: &mut Window, cx: &mut Context<Self>) {
         let answer = window.prompt(
             PromptLevel::Warning,
-            &menu::remove_host_question(host.name()),
+            &menu::remove_host_question(&self.hosts.display_name(&host)),
             Some(menu::REMOVE_HOST_DETAIL),
             &["Cancel", "Remove host"],
             cx,
@@ -289,19 +290,50 @@ impl Workbench {
         };
         let current = session.name.clone().unwrap_or_default();
         let workbench = cx.entity().downgrade();
-        let on_submit: SubmitHandler = {
+        let reference = reference.clone();
+        let on_submit: SubmitHandler = Rc::new(move |name, window, cx| {
             let workbench = workbench.clone();
             let reference = reference.clone();
-            Rc::new(move |name, window, cx| {
-                let workbench = workbench.clone();
-                let reference = reference.clone();
-                window.defer(cx, move |window, cx| {
-                    let _ = workbench.update(cx, |workbench, cx| {
-                        workbench.finish_rename(reference, name, window, cx);
-                    });
+            window.defer(cx, move |window, cx| {
+                let _ = workbench.update(cx, |workbench, cx| {
+                    workbench.finish_rename(reference, name, window, cx);
                 });
-            })
+            });
+        });
+        self.show_rename(&current, DialogText::session(), on_submit, window, cx);
+    }
+
+    /// Shows the dialog that asks for the new name of a remote host. The
+    /// dialog shows the address of the host.
+    fn ask_host_name(&mut self, host: &HostId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(address) = host.destination() else {
+            return;
         };
+        let text = DialogText::host(address);
+        let current = self.hosts.display_name(host);
+        let workbench = cx.entity().downgrade();
+        let host = host.clone();
+        let on_submit: SubmitHandler = Rc::new(move |name, window, cx| {
+            let workbench = workbench.clone();
+            let host = host.clone();
+            window.defer(cx, move |window, cx| {
+                let _ = workbench.update(cx, |workbench, cx| {
+                    workbench.finish_host_rename(&host, name, window, cx);
+                });
+            });
+        });
+        self.show_rename(&current, text, on_submit, window, cx);
+    }
+
+    fn show_rename(
+        &mut self,
+        current: &str,
+        text: DialogText,
+        on_submit: SubmitHandler,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let workbench = cx.entity().downgrade();
         let on_cancel: CancelHandler = Rc::new(move |window, cx| {
             let workbench = workbench.clone();
             window.defer(cx, move |window, cx| {
@@ -309,7 +341,8 @@ impl Workbench {
             });
         });
         let theme = self.theme;
-        let dialog = cx.new(|cx| RenameDialog::new(theme, &current, (on_submit, on_cancel), cx));
+        let dialog =
+            cx.new(|cx| RenameDialog::new(theme, current, text, (on_submit, on_cancel), cx));
         window.focus(&dialog.focus_handle(cx), cx);
         self.rename = Some(dialog);
         cx.notify();
@@ -330,6 +363,20 @@ impl Workbench {
                 name,
             },
         );
+    }
+
+    fn finish_host_rename(
+        &mut self,
+        host: &HostId,
+        name: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_rename(window, cx);
+        if self.hosts.rename(host, name.as_deref().unwrap_or_default()) {
+            self.save_hosts(cx);
+            self.refresh(window, cx);
+        }
     }
 
     /// Closes the dialog and gives the focus back to the terminal.

@@ -19,6 +19,7 @@ mod check_box;
 mod connections;
 pub mod fonts;
 mod host_connection;
+mod host_key_card;
 mod host_link;
 mod host_list;
 pub mod measure;

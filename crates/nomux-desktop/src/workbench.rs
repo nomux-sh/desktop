@@ -28,7 +28,7 @@ use nomux_desktop_model::notification::{Notifier, Viewing};
 use nomux_desktop_model::rail::TileTarget;
 use nomux_desktop_model::sidebar::sidebar_with_unset_tools;
 use nomux_desktop_model::{
-    HostEntry, HostId, Hosts, ProjectView, Reload, Selection, SessionRef, rail,
+    HostEntry, HostId, Hosts, ProjectView, Reload, Selection, SessionRef, UnknownHostKey, rail,
 };
 use nomux_desktop_theme::{ColorToken, DesktopTheme, DurationToken, LengthToken, TextStyle};
 use nomux_sidebar::{ClickHandler, ContextHandler, RailHandlers, RailView, SidebarView};
@@ -38,6 +38,7 @@ use crate::add_host_dialog::AddHostDialog;
 use crate::card;
 use crate::connections::Connections;
 use crate::host_connection::{HostConnection, HostRequest, HostUpdate};
+use crate::host_key_card;
 use crate::host_list;
 use crate::measure::Measurement;
 use crate::onboarding::{Changed as OnboardingChanged, Setup};
@@ -301,8 +302,11 @@ impl Workbench {
             _tasks: vec![updates_task, ages_task],
             _subscriptions: subscriptions,
         };
-        for host in host_list::load() {
-            workbench.start_remote(host, window, cx);
+        for saved in host_list::load() {
+            let name = saved.name.unwrap_or_default();
+            if workbench.start_remote(saved.id.clone(), window, cx) {
+                workbench.hosts.rename(&saved.id, &name);
+            }
         }
         workbench
     }
@@ -614,7 +618,7 @@ impl Workbench {
             HostUpdate::Failed(message) => {
                 let message = match host {
                     HostId::Local => message,
-                    HostId::Remote(destination) => format!("{destination}: {message}"),
+                    HostId::Remote(_) => format!("{}: {message}", self.hosts.display_name(host)),
                 };
                 self.report_failure(message, window, cx);
             }
@@ -777,7 +781,7 @@ impl Workbench {
         };
         let title = match host {
             HostId::Local => notice.title,
-            HostId::Remote(destination) => format!("{} · {destination}", notice.title),
+            HostId::Remote(_) => format!("{} · {}", notice.title, self.hosts.short_name(host)),
         };
         cx.show_system_notification(SystemNotification {
             tag: SessionRef::on(host.clone(), &notice.session_id)
@@ -984,7 +988,7 @@ impl Workbench {
         let workbench = cx.entity().downgrade();
         let place = match host {
             HostId::Local => String::new(),
-            HostId::Remote(destination) => format!(" on {destination}"),
+            HostId::Remote(_) => format!(" on {}", self.hosts.display_name(host)),
         };
         let headline = format!("nomux daemon {running} is running{place}");
         let detail = format!(
@@ -1005,7 +1009,8 @@ impl Workbench {
 
     /// The card for a link of `host` that is not up: the reason, and the
     /// button that connects again now.
-    fn link_card(&self, host: &HostId, link: &Link, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn link_card(&self, host: &HostId, link: &Link, _cx: &mut Context<Self>) -> AnyElement {
+        let name = self.hosts.display_name(host);
         let (headline, detail, label) = match (host, link) {
             (_, Link::Up) => (String::new(), String::new(), ""),
             (HostId::Local, Link::Down { reason }) | (HostId::Local, Link::Blocked { reason }) => (
@@ -1021,23 +1026,23 @@ impl Workbench {
                 String::new(),
                 "Connect again now",
             ),
-            (remote, Link::Connecting) => (
-                format!("Connecting to {}", remote.name()),
+            (HostId::Remote(_), Link::Connecting) => (
+                format!("Connecting to {name}"),
                 "nomux connects through SSH, and copies its programs to the host if they are \
                  missing."
                     .to_owned(),
                 "Connect again now",
             ),
-            (remote, Link::Down { reason }) => (
-                format!("The connection to {} is lost", remote.name()),
+            (HostId::Remote(_), Link::Down { reason }) => (
+                format!("The connection to {name} is lost"),
                 format!(
                     "{reason}. Keys are not sent while the connection is down. nomux tries again \
                      by itself. Other hosts are not affected."
                 ),
                 "Connect again now",
             ),
-            (remote, Link::Blocked { reason }) => (
-                format!("nomux cannot connect to {}", remote.name()),
+            (HostId::Remote(_), Link::Blocked { reason }) => (
+                format!("nomux cannot connect to {name}"),
                 reason.clone(),
                 "Try again",
             ),
@@ -1050,7 +1055,12 @@ impl Workbench {
                     connection.send(HostRequest::ConnectNow);
                 }
             });
-        card::card(&self.theme, headline, detail, action)
+        if let (HostId::Remote(_), Link::Blocked { reason }) = (host, link)
+            && let Some(key) = UnknownHostKey::parse(reason)
+        {
+            return host_key_card::card(&self.theme, &name, &key, action).into_any_element();
+        }
+        card::card(&self.theme, headline, detail, action).into_any_element()
     }
 
     fn empty_state(&self, message: &str, cx: &mut Context<Self>) -> AnyElement {

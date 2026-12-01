@@ -1,14 +1,16 @@
 //! The content of the project rail: one tile for each Project and each
 //! Group, in the sequence of the user. An open Group holds its children.
-//! When the user added a remote host, the tiles of each host come below a
-//! label with the name of the host.
+//! When the user added a remote host, each host has a tile one level above
+//! the Projects. The tile of the selected host is open: it holds the tiles
+//! of the Projects of the host. The rail has no word: a tile shows two
+//! characters, and its tooltip has the full name.
 
 use nomux_client::NodeKind;
 
 use crate::connection::Link;
 use crate::glyph_state::GlyphState;
 use crate::hosts::{HostEntry, HostId, Hosts};
-use crate::rail_labels::project_labels;
+use crate::rail_labels::{host_labels, project_labels};
 use crate::selection::{ProjectView, Selection};
 
 /// The number of children that the mini grid of a closed Group shows.
@@ -38,7 +40,9 @@ impl RailTile {
                 *state == Some(GlyphState::Working)
             }
             TileKind::OpenGroup { children, .. } => children.iter().any(Self::animates),
-            TileKind::Host { .. } => false,
+            TileKind::Host {
+                state, children, ..
+            } => *state == Some(GlyphState::Working) || children.iter().any(Self::animates),
         }
     }
 }
@@ -82,12 +86,21 @@ pub enum TileKind {
         /// The tiles of the children.
         children: Vec<RailTile>,
     },
-    /// The label of a remote host: the tiles of its Projects follow.
+    /// A host: its label, the state mark, and when it is open, the tiles of
+    /// its Projects.
     Host {
-        /// The name of the host.
-        name: String,
-        /// `true` if the connection to the daemon of the host is up.
-        online: bool,
+        /// The two characters of the label.
+        label: String,
+        /// The address of the host, for the tooltip.
+        address: String,
+        /// The mark: the cross if the connection to the host is lost, else
+        /// the most urgent state of the sessions of the host.
+        state: Option<GlyphState>,
+        /// `true` if the host is the selected host: the strip holds its
+        /// tiles.
+        open: bool,
+        /// The tiles of the Projects of the host, when it is open.
+        children: Vec<RailTile>,
     },
 }
 
@@ -101,21 +114,43 @@ pub fn rail(hosts: &Hosts, selection: &Selection) -> Vec<RailTile> {
     if !hosts.has_remote() {
         return host_tiles(hosts.local(), selection);
     }
+    let labels = host_labels(hosts.iter().map(HostEntry::display_name));
     hosts
         .iter()
-        .flat_map(|entry| {
-            let label = RailTile {
-                target: TileTarget::Host(entry.id.clone()),
-                name: entry.id.name().to_owned(),
-                selected: selection.host() == &entry.id && selection.project().is_none(),
-                kind: TileKind::Host {
-                    name: entry.id.name().to_owned(),
-                    online: entry.link == Link::Up,
-                },
-            };
-            std::iter::once(label).chain(host_tiles(entry, selection))
-        })
+        .zip(labels)
+        .map(|(entry, label)| host_tile(entry, label, selection))
         .collect()
+}
+
+fn host_tile(entry: &HostEntry, label: String, selection: &Selection) -> RailTile {
+    let open = selection.host() == &entry.id;
+    let lost = matches!(entry.link, Link::Down { .. } | Link::Blocked { .. });
+    let state = if lost {
+        Some(GlyphState::Error)
+    } else {
+        GlyphState::most_urgent(
+            entry
+                .state
+                .shown_sessions()
+                .map(|session| GlyphState::of_session(session, entry.state.run(&session.id))),
+        )
+    };
+    RailTile {
+        target: TileTarget::Host(entry.id.clone()),
+        name: entry.display_name().to_owned(),
+        selected: open && selection.project().is_none(),
+        kind: TileKind::Host {
+            label,
+            address: entry.id.destination().unwrap_or_default().to_owned(),
+            state,
+            open,
+            children: if open {
+                host_tiles(entry, selection)
+            } else {
+                Vec::new()
+            },
+        },
+    }
 }
 
 /// The tiles of the Projects of one host. The tile of the sessions without

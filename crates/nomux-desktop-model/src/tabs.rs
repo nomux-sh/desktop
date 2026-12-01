@@ -232,7 +232,7 @@ impl Tabs {
                     session: reference.clone(),
                     title: match &reference.host {
                         HostId::Local => name,
-                        HostId::Remote(destination) => format!("{name} · {destination}"),
+                        host => format!("{name} · {}", hosts.short_name(host)),
                     },
                     state: hosts
                         .session(reference)
