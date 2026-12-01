@@ -1,5 +1,5 @@
 #!/bin/sh
-# Downloads the adapter extensions of tools/package/bundled-extensions.txt
+# Downloads the extensions of tools/package/bundled-extensions.txt
 # for one target, checks the SHA-256 of each archive, and extracts each
 # package to <output>/<package>. The packages go in the app: the client
 # installs an adapter from there when the user sets up the status of a tool.

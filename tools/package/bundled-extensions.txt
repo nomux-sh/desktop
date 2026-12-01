@@ -1,6 +1,9 @@
-# The adapter extensions that the app carries, from the releases of
+# The extensions that the app carries, from the releases of
 # nomux-sh/extensions. One line for each archive: package, version, target,
-# SHA-256 of the archive. A new version of an adapter is a new line.
+# SHA-256 of the archive. A new version of an extension is a new line.
 agent-claude 0.1.1 aarch64-apple-darwin 72b86d7452ca7ec013c1f65580ccdb070998b60a12ba8eae2e64e29497f96990
 agent-claude 0.1.1 x86_64-apple-darwin 6ad25031ac818d065576014a4f5856a713b3f41b3a297db81a40aca7bc793e19
 agent-claude 0.1.1 x86_64-unknown-linux-musl 19ccb56f6e0660f2ed292ab7c93461df9277f31751cf4b11e0ff643d758c836a
+git 0.2.0 aarch64-apple-darwin f99c4dec2fcb0c61bf2a392855c5d7dd91383154e609a63825f767f423447dc2
+git 0.2.0 x86_64-apple-darwin dfc1ec3dda0466d4739dec860232138e2afa33575408c44f5640f8293c5cefc1
+git 0.2.0 x86_64-unknown-linux-musl 3ab9888535f70c34eec4cdc1b34331a69c48bb3cbd1ed68c639bccb8f5f13bdf

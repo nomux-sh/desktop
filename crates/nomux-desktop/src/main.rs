@@ -14,12 +14,16 @@
 //! - `--capture <file>`: only in a build with the feature `frame-capture`.
 //!   Writes the first frame with the text of a session to a PNG file and
 //!   ends. `capture.rs` describes it.
+//! - `--capture-wait <seconds>`: with `--capture`, waits before the frame.
 //! - `--capture-menu session|tab|project|worktree`: with `--capture`, shows a
 //!   context menu in the frame.
 //! - `--capture-close-worktrees`: with `--capture`, closes each worktree in
 //!   the frame.
+//! - `--capture-wait <seconds>`: with `--capture`, waits before the frame.
 //! - `--capture-settings`: with `--capture`, the frame is the settings
 //!   window.
+//! - `--capture-setup intro|review`: with `--capture`, opens the setup of the
+//!   worktrees in the frame.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -43,6 +47,10 @@ struct Options {
     capture_close_worktrees: bool,
     #[cfg(feature = "frame-capture")]
     capture_settings: bool,
+    #[cfg(feature = "frame-capture")]
+    capture_wait: std::time::Duration,
+    #[cfg(feature = "frame-capture")]
+    capture_setup: Option<nomux_desktop::capture::CaptureSetup>,
 }
 
 fn parse_options() -> Result<Options, String> {
@@ -60,6 +68,10 @@ fn parse_options() -> Result<Options, String> {
         capture_close_worktrees: false,
         #[cfg(feature = "frame-capture")]
         capture_settings: false,
+        #[cfg(feature = "frame-capture")]
+        capture_wait: std::time::Duration::ZERO,
+        #[cfg(feature = "frame-capture")]
+        capture_setup: None,
     };
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
@@ -106,6 +118,24 @@ fn parse_options() -> Result<Options, String> {
             "--capture-close-worktrees" => options.capture_close_worktrees = true,
             #[cfg(feature = "frame-capture")]
             "--capture-settings" => options.capture_settings = true,
+            #[cfg(feature = "frame-capture")]
+            "--capture-wait" => {
+                let seconds = arguments
+                    .next()
+                    .and_then(|text| text.parse().ok())
+                    .ok_or("--capture-wait needs a number of seconds")?;
+                options.capture_wait = std::time::Duration::from_secs(seconds);
+            }
+            #[cfg(feature = "frame-capture")]
+            "--capture-setup" => {
+                options.capture_setup = Some(
+                    arguments
+                        .next()
+                        .as_deref()
+                        .and_then(nomux_desktop::capture::CaptureSetup::parse)
+                        .ok_or("--capture-setup needs `intro` or `review`")?,
+                );
+            }
             other => return Err(format!("unknown argument `{other}`")),
         }
     }
@@ -187,6 +217,11 @@ fn main() -> ExitCode {
                                         workbench.close_worktrees_for_capture(window, cx);
                                     });
                                 }
+                                if let Some(step) = options.capture_setup {
+                                    let _ = handle.update(cx, |workbench, window, cx| {
+                                        workbench.open_setup_for_capture(step, window, cx);
+                                    });
+                                }
                                 if let Some(menu) = options.capture_menu {
                                     let _ = handle.update(cx, |workbench, _, cx| {
                                         workbench.open_menu_for_capture(menu, cx);
@@ -202,6 +237,7 @@ fn main() -> ExitCode {
                                 }
                                 None
                             },
+                            options.capture_wait,
                             cx,
                         )
                         .await;

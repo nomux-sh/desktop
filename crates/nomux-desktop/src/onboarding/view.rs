@@ -7,17 +7,19 @@ use gpui::{
     AnyElement, Context, Div, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render,
     Stateful, StatefulInteractiveElement, Styled, Window, div,
 };
-use nomux_desktop_model::agent_onboarding::{AgentTool, Flow, Review};
+use nomux_desktop_model::onboarding::{
+    AgentTool, Change, Flow, GIT_EXTENSION_ID, Offer, Review, Subject,
+};
 use nomux_desktop_theme::{ColorToken, LengthToken, TextStyle};
 use nomux_sidebar::{button, rail_width, sidebar_width};
 
-use super::AgentOnboarding;
+use super::Setup;
 
-impl Render for AgentOnboarding {
+impl Render for Setup {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         match self.model.flow() {
             Flow::Idle => match self.model.offer() {
-                Some(tool) => self.offer(tool, cx),
+                Some(offer) => self.offer(&offer, cx),
                 None => div().into_any_element(),
             },
             flow => self.dialog(&flow.clone(), cx),
@@ -25,8 +27,8 @@ impl Render for AgentOnboarding {
     }
 }
 
-impl AgentOnboarding {
-    fn text(&self, style: TextStyle, color: ColorToken) -> Div {
+impl Setup {
+    pub(super) fn text(&self, style: TextStyle, color: ColorToken) -> Div {
         let font = self.theme.font(style);
         div()
             .font_family(font.family)
@@ -35,10 +37,11 @@ impl AgentOnboarding {
             .text_color(self.theme.color(color))
     }
 
-    /// The quiet line: "Show Claude Code status" and "Not now".
-    fn offer(&self, tool: &'static AgentTool, cx: &mut Context<Self>) -> AnyElement {
+    /// The quiet line, for example "Show Claude Code status", and "Not now".
+    fn offer(&self, offer: &Offer, cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
         let space_1 = theme.length(LengthToken::Space1);
+        let (open, not_now) = (offer.clone(), offer.clone());
         div()
             .absolute()
             .bottom_0()
@@ -58,21 +61,21 @@ impl AgentOnboarding {
                     .bg(theme.color(ColorToken::SurfaceRaised))
                     .child(
                         self.text(TextStyle::Row, ColorToken::TextPrimary)
-                            .id("agent-onboarding-open")
+                            .id("onboarding-open")
                             .flex_1()
                             .cursor_pointer()
-                            .child(format!("Show {} status", tool.label))
-                            .on_click(cx.listener(move |onboarding, _, window, cx| {
-                                onboarding.open(tool.program, window, cx);
+                            .child(offer.label())
+                            .on_click(cx.listener(move |setup, _, window, cx| {
+                                setup.open_offer(&open, window, cx);
                             })),
                     )
                     .child(
                         self.text(TextStyle::Meta, ColorToken::TextMuted)
-                            .id("agent-onboarding-not-now")
+                            .id("onboarding-not-now")
                             .cursor_pointer()
                             .child("Not now")
-                            .on_click(cx.listener(move |onboarding, _, window, cx| {
-                                onboarding.not_now(tool, window, cx);
+                            .on_click(cx.listener(move |setup, _, window, cx| {
+                                setup.not_now(&not_now, window, cx);
                             })),
                     ),
             )
@@ -95,20 +98,22 @@ impl AgentOnboarding {
 
     fn dialog(&self, flow: &Flow, cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
-        let tool = match flow {
+        let subject = match flow {
             Flow::Idle => return div().into_any_element(),
-            Flow::Intro(tool) | Flow::Working(tool) | Flow::Failed { tool, .. } => *tool,
-            Flow::Review(review) => review.tool,
+            Flow::Intro(subject) | Flow::Working(subject) | Flow::Failed { subject, .. } => {
+                *subject
+            }
+            Flow::Review(review) => review.subject,
         };
         let body = match flow {
-            Flow::Intro(tool) => self.introduction(tool, cx),
+            Flow::Intro(subject) => self.introduction(*subject, cx),
             Flow::Working(_) => self.working(),
             Flow::Review(review) => self.review(review, cx),
             Flow::Failed { message, .. } => self.failure(message, cx),
             Flow::Idle => div().into_any_element(),
         };
         div()
-            .id("agent-onboarding-dialog")
+            .id("onboarding-dialog")
             .absolute()
             .inset_0()
             .flex()
@@ -131,14 +136,14 @@ impl AgentOnboarding {
                     .bg(theme.color(ColorToken::SurfaceRaised))
                     .child(
                         self.text(TextStyle::Title, ColorToken::TextPrimary)
-                            .child(format!("Show {} status", tool.label)),
+                            .child(subject.title()),
                     )
                     .child(body),
             )
             .into_any_element()
     }
 
-    fn paragraph(&self, text: impl Into<gpui::SharedString>) -> Div {
+    pub(super) fn paragraph(&self, text: impl Into<gpui::SharedString>) -> Div {
         self.text(TextStyle::Meta, ColorToken::TextSecondary)
             .child(text.into())
     }
@@ -153,37 +158,47 @@ impl AgentOnboarding {
 
     fn cancel_button(&self, label: &str, cx: &mut Context<Self>) -> Stateful<Div> {
         button(&self.theme, label)
-            .id("agent-onboarding-cancel")
+            .id("onboarding-cancel")
             .on_click(cx.listener(|onboarding, _, window, cx| onboarding.cancel(window, cx)))
     }
 
     /// What the setup does, before it does anything.
-    fn introduction(&self, tool: &AgentTool, cx: &mut Context<Self>) -> AnyElement {
+    fn introduction(&self, subject: Subject, cx: &mut Context<Self>) -> AnyElement {
+        let paragraphs = match subject {
+            Subject::Agent(tool) => self.agent_introduction(tool),
+            Subject::Git => self.git_introduction(),
+        };
         div()
             .flex()
             .flex_col()
             .gap(self.theme.length(LengthToken::Space2))
-            .child(self.paragraph(format!(
-                "nomux adds its adapter for {} ({}). The adapter may read the hook events of \
-                 {} and report the status of its sessions. It reads no file, starts no program \
-                 and opens no network connection.",
-                tool.label, tool.extension_id, tool.label
-            )))
-            .child(self.paragraph(format!(
-                "Next you see the change to the settings file of {}. nomux writes nothing \
-                 there until you press Apply.",
-                tool.label
-            )))
-            .child(self.paragraph(removal(tool)))
+            .children(paragraphs)
+            .child(self.paragraph(removal(subject)))
             .child(self.actions(vec![
                 button(&self.theme, "Continue")
-                    .id("agent-onboarding-continue")
-                    .on_click(cx.listener(|onboarding, _, window, cx| {
-                        onboarding.confirm(window, cx);
+                    .id("onboarding-continue")
+                    .on_click(cx.listener(|setup, _, window, cx| {
+                        setup.confirm(window, cx);
                     })),
                 self.cancel_button("Cancel", cx),
             ]))
             .into_any_element()
+    }
+
+    fn agent_introduction(&self, tool: &AgentTool) -> Vec<Div> {
+        vec![
+            self.paragraph(format!(
+                "nomux adds its adapter for {} ({}). The adapter may read the hook events of \
+                 {} and report the status of its sessions. It reads no file, starts no program \
+                 and opens no network connection.",
+                tool.label, tool.extension_id, tool.label
+            )),
+            self.paragraph(format!(
+                "Next you see the change to the settings file of {}. nomux writes nothing \
+                 there until you press Apply.",
+                tool.label
+            )),
+        ]
     }
 
     fn working(&self) -> AnyElement {
@@ -191,11 +206,50 @@ impl AgentOnboarding {
             .into_any_element()
     }
 
-    /// The diff, as the adapter plans it, and the buttons.
+    /// The change, as the host plans it, and the buttons.
     fn review(&self, review: &Review, cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
-        let diff = div()
-            .id("agent-onboarding-diff")
+        let change = match &review.change {
+            Change::Settings { path, diff } => self.settings_change(path, diff),
+            Change::Permissions(plan) => self.permissions(plan, cx),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(theme.length(LengthToken::Space2))
+            .child(change)
+            .child(self.paragraph(removal(review.subject)))
+            .when_some(self.missing_search_path(review.subject), |column, text| {
+                column.child(self.paragraph(text))
+            })
+            .child(self.actions(vec![
+                button(theme, "Apply")
+                    .id("onboarding-apply")
+                    .on_click(cx.listener(|setup, _, window, cx| {
+                        setup.apply(window, cx);
+                    })),
+                self.cancel_button("Cancel", cx),
+            ]))
+            .into_any_element()
+    }
+
+    fn missing_search_path(&self, subject: Subject) -> Option<String> {
+        match subject {
+            Subject::Agent(tool) if !self.nomux_on_search_path => Some(format!(
+                "{} starts `nomux` for each hook, and `nomux` is not in the PATH. Link the \
+                 CLI of this app into a directory of your PATH (see the README), or the \
+                 status stays off.",
+                tool.label
+            )),
+            _ => None,
+        }
+    }
+
+    /// The scrolling box for the lines of a change.
+    pub(super) fn code_box(&self, id: &'static str) -> Stateful<Div> {
+        let theme = &self.theme;
+        div()
+            .id(id)
             .flex()
             .flex_col()
             .max_h(theme.length(LengthToken::Space4) * 20.0)
@@ -203,34 +257,20 @@ impl AgentOnboarding {
             .p(theme.metrics().padding)
             .rounded(theme.length(LengthToken::RadiusButton))
             .bg(theme.color(ColorToken::SurfaceSunken))
-            .children(review.diff.lines().map(|line| self.diff_line(line)));
+    }
+
+    fn settings_change(&self, path: &str, diff: &str) -> Div {
         div()
             .flex()
             .flex_col()
-            .gap(theme.length(LengthToken::Space2))
+            .gap(self.theme.length(LengthToken::Space2))
             .child(self.paragraph(format!(
-                "nomux writes this change to {}, and nothing else:",
-                review.path
+                "nomux writes this change to {path}, and nothing else:"
             )))
-            .child(diff)
-            .child(self.paragraph(removal(review.tool)))
-            .when(!self.nomux_on_search_path, |column| {
-                column.child(self.paragraph(format!(
-                    "{} starts `nomux` for each hook, and `nomux` is not in the PATH. Link the \
-                     CLI of this app into a directory of your PATH (see the README), or the \
-                     status stays off.",
-                    review.tool.label
-                )))
-            })
-            .child(self.actions(vec![
-                button(theme, "Apply")
-                    .id("agent-onboarding-apply")
-                    .on_click(cx.listener(|onboarding, _, window, cx| {
-                        onboarding.apply(window, cx);
-                    })),
-                self.cancel_button("Cancel", cx),
-            ]))
-            .into_any_element()
+            .child(
+                self.code_box("onboarding-diff")
+                    .children(diff.lines().map(|line| self.diff_line(line))),
+            )
     }
 
     fn diff_line(&self, line: &str) -> Div {
@@ -255,11 +295,17 @@ impl AgentOnboarding {
     }
 }
 
-/// The two commands that undo the setup.
-fn removal(tool: &AgentTool) -> String {
-    format!(
-        "To remove it later: `nomux hooks uninstall {} --apply` removes the hooks, and \
-         `nomux ext rm {}` removes the adapter.",
-        tool.program, tool.extension_id
-    )
+/// The commands that undo the setup.
+fn removal(subject: Subject) -> String {
+    match subject {
+        Subject::Agent(tool) => format!(
+            "To remove it later: `nomux hooks uninstall {} --apply` removes the hooks, and \
+             `nomux ext rm {}` removes the adapter.",
+            tool.program, tool.extension_id
+        ),
+        Subject::Git => format!(
+            "To remove it later: `nomux ext rm {GIT_EXTENSION_ID}` removes the extension and \
+             its permissions."
+        ),
+    }
 }

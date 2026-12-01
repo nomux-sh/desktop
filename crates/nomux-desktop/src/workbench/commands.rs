@@ -286,6 +286,18 @@ impl Workbench {
         self.refresh(window, cx);
     }
 
+    /// Opens the setup of the worktrees for the picture of the capture mode.
+    pub fn open_setup_for_capture(
+        &mut self,
+        step: crate::capture::CaptureSetup,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.onboarding.update(cx, |setup, cx| {
+            setup.open_git_for_capture(step, window, cx);
+        });
+    }
+
     /// Opens a context menu for the picture of the capture mode.
     pub fn open_menu_for_capture(
         &mut self,
