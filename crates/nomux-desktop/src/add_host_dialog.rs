@@ -1,6 +1,7 @@
 //! The dialog that adds a remote host: one line with the SSH destination in
-//! a modal dialog, and the words that say what the host gets. The button
-//! that connects is the consent of the user. Enter connects, Escape cancels.
+//! a modal dialog, and the words that say what the app does next. The button
+//! connects and probes the host: nothing is written there. Enter connects,
+//! Escape cancels.
 
 use gpui::{
     App, ClipboardItem, Context, FocusHandle, Focusable, InteractiveElement, IntoElement,
@@ -14,10 +15,10 @@ use crate::modal;
 use crate::rename_dialog::{CancelHandler, SubmitHandler};
 
 /// What the dialog says before the user connects.
-const CONSENT: &str = "Adding the host connects to it. If nomux is missing there or older, nomux \
-    copies its programs (about 5 MB) to ~/.nomux/bin on the host. Sessions that run on the host \
-    keep running. The app keeps the host current later and does not ask again. nomux stores no \
-    password: it signs in with your SSH agent and your keys.";
+const CONSENT: &str = "The app connects to the host and looks at what nomux it has. It installs \
+    nothing and writes nothing on the host. If nomux is missing or older there, the next card \
+    says what the install does, and you decide. nomux stores no password: it signs in with \
+    your SSH agent and your keys.";
 
 pub(crate) struct AddHostDialog {
     theme: DesktopTheme,
@@ -122,16 +123,11 @@ impl Render for AddHostDialog {
             .child(cursor)
             .child(after.to_owned());
         let hint = modal::text(theme, TextStyle::Meta, ColorToken::TextMuted)
-            .child("user@host, a Host of your ~/.ssh/config, or ssh://user@host:port. Enter adds. Escape cancels.");
+            .child("user@host, a Host of your ~/.ssh/config, or ssh://user@host:port. Enter checks. Escape cancels.");
         let buttons = modal::button_row(
             theme,
-            modal::primary_button(
-                theme,
-                "add-host-submit",
-                "Add and install if needed",
-                &self.add,
-            )
-            .on_click(cx.listener(|dialog, _, window, cx| dialog.submit(window, cx))),
+            modal::primary_button(theme, "add-host-submit", "Check the host", &self.add)
+                .on_click(cx.listener(|dialog, _, window, cx| dialog.submit(window, cx))),
             Some(
                 modal::secondary_button(theme, "add-host-cancel", "Cancel", &self.cancel)
                     .on_click(cx.listener(|dialog, _, window, cx| (dialog.on_cancel)(window, cx))),

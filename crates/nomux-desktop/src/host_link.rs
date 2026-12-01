@@ -9,9 +9,9 @@
 use std::mem;
 use std::time::SystemTime;
 
-use nomux_client::{BinarySource, Client, ClientError, Host};
+use nomux_client::{BinarySource, Client, ClientError, Host, PendingHost, SshEnvironment};
 use nomux_desktop_model::connection::{RetryBackoff, slept};
-use nomux_desktop_model::{DaemonSupport, Reload, daemon_support};
+use nomux_desktop_model::{DaemonSupport, HostFinding, Reload, daemon_support};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::time::Instant;
 
@@ -56,29 +56,78 @@ pub(crate) enum LinkTarget {
 /// How the link gets its [`Host`].
 enum Place {
     Local(Host),
-    /// The SSH connection is made, and the binaries are installed, by the
-    /// first attempt that succeeds.
-    Ssh {
-        destination: String,
-        host: Option<Host>,
-    },
+    Ssh(Box<SshPlace>),
+}
+
+/// A remote host. The SSH connection is made first. The probe reads what
+/// the host has. The binaries are installed only after the host has them
+/// of this version, or after the consent of the user.
+struct SshPlace {
+    destination: String,
+    stage: Stage,
+    /// The user pressed the button that installs or updates the host.
+    consent: bool,
+}
+
+enum Stage {
+    /// No connection yet.
+    Fresh,
+    /// Connected, probed, nothing written: the host waits for the user.
+    Waiting(Box<PendingHost>),
+    Ready(Host),
+}
+
+/// What the link got from its place.
+enum Found {
+    Host(Host),
+    /// The host needs a change, and the user did not ask for it yet.
+    NeedsInstall(HostFinding),
+}
+
+impl SshPlace {
+    async fn host(&mut self) -> Result<Found, ClientError> {
+        if let Stage::Ready(host) = &self.stage {
+            return Ok(Found::Host(host.clone()));
+        }
+        let pending = match mem::replace(&mut self.stage, Stage::Fresh) {
+            Stage::Waiting(pending) => *pending,
+            Stage::Fresh | Stage::Ready(_) => {
+                PendingHost::connect(&self.destination, &SshEnvironment::of_process()?).await?
+            }
+        };
+        let source = BinarySource::from_environment();
+        if !self.consent {
+            let label = source.label()?;
+            let probe = pending.probe(KIND).await?;
+            if !probe.nomux.has_label(&label) {
+                self.stage = Stage::Waiting(Box::new(pending));
+                return Ok(Found::NeedsInstall(HostFinding::new(probe, label)));
+            }
+        }
+        let (host, _) = pending.install(&source, &|_| {}).await?;
+        self.consent = false;
+        self.stage = Stage::Ready(host.clone());
+        Ok(Found::Host(host))
+    }
 }
 
 impl Place {
     /// The host, connecting to it through SSH if the link has not yet.
-    async fn host(&mut self) -> Result<Host, ClientError> {
+    async fn host(&mut self) -> Result<Found, ClientError> {
         match self {
-            Self::Local(host) => Ok(host.clone()),
-            Self::Ssh { destination, host } => {
-                if let Some(host) = host {
-                    return Ok(host.clone());
-                }
-                let (connected, _) =
-                    Host::connect_ssh(destination, &BinarySource::from_environment(), &|_| {})
-                        .await?;
-                *host = Some(connected.clone());
-                Ok(connected)
-            }
+            Self::Local(host) => Ok(Found::Host(host.clone())),
+            Self::Ssh(place) => place.host().await,
+        }
+    }
+
+    /// The host of a link that is set up: a host that needs the install
+    /// first is an error.
+    async fn ready_host(&mut self) -> Result<Host, ClientError> {
+        match self.host().await? {
+            Found::Host(host) => Ok(host),
+            Found::NeedsInstall(_) => Err(ClientError::Failed(
+                "the programs of nomux are not on the host yet".to_owned(),
+            )),
         }
     }
 
@@ -86,14 +135,24 @@ impl Place {
     fn known_host(&self) -> Option<Host> {
         match self {
             Self::Local(host) => Some(host.clone()),
-            Self::Ssh { host, .. } => host.clone(),
+            Self::Ssh(place) => match &place.stage {
+                Stage::Ready(host) => Some(host.clone()),
+                Stage::Fresh | Stage::Waiting(_) => None,
+            },
         }
     }
 
     /// `true` for a host that can need the user to change something that a
     /// new attempt does not change.
     fn is_remote(&self) -> bool {
-        matches!(self, Self::Ssh { .. })
+        matches!(self, Self::Ssh(_))
+    }
+
+    /// The user agreed to the install or the update of the host.
+    fn consent_to_install(&mut self) {
+        if let Self::Ssh(place) = self {
+            place.consent = true;
+        }
     }
 }
 
@@ -121,10 +180,11 @@ impl DaemonLink {
     ) -> Result<(Self, UnboundedReceiver<Loss>), ClientError> {
         let place = match target {
             LinkTarget::Local => Place::Local(Host::local()?),
-            LinkTarget::Ssh(destination) => Place::Ssh {
+            LinkTarget::Ssh(destination) => Place::Ssh(Box::new(SshPlace {
                 destination,
-                host: None,
-            },
+                stage: Stage::Fresh,
+                consent: false,
+            })),
         };
         let (losses, received) = unbounded_channel();
         let link = Self {
@@ -158,11 +218,13 @@ impl DaemonLink {
     /// reconnect.
     pub(crate) async fn handle(&mut self, request: HostRequest) {
         let result = match request {
+            HostRequest::Install => {
+                self.place.consent_to_install();
+                self.connect_now();
+                Ok(())
+            }
             HostRequest::ConnectNow => {
-                if matches!(self.state, State::Blocked) {
-                    self.state = State::Down;
-                }
-                self.retry_at = Instant::now();
+                self.connect_now();
                 Ok(())
             }
             HostRequest::Attach(request) => {
@@ -180,6 +242,15 @@ impl DaemonLink {
         if let Err(error) = result {
             self.report(&error);
         }
+    }
+
+    /// Leaves the wait of the retry, or of the user: the next attempt is
+    /// now.
+    fn connect_now(&mut self) {
+        if matches!(self.state, State::Blocked) {
+            self.state = State::Down;
+        }
+        self.retry_at = Instant::now();
     }
 
     /// Connects, as the first attempt or as a retry.
@@ -250,7 +321,14 @@ impl DaemonLink {
     /// Connects to the daemon, starts it if none runs, and loads the state
     /// of the host. A daemon that is too old leaves the link outdated.
     async fn connect(&mut self) -> Result<(), ClientError> {
-        let host = self.place.host().await?;
+        let host = match self.place.host().await? {
+            Found::Host(host) => host,
+            Found::NeedsInstall(finding) => {
+                self.state = State::Blocked;
+                let _ = self.updates.send(HostUpdate::NeedsInstall(finding));
+                return Ok(());
+            }
+        };
         let mut control = host.client(KIND).await?;
         if let DaemonSupport::Outdated { running } =
             daemon_support(&control.host_info().await?.daemon_version)
@@ -282,7 +360,7 @@ impl DaemonLink {
         let stopped = match mem::replace(&mut self.state, State::Down) {
             State::Up(client) => client,
             State::Outdated | State::Down | State::Blocked => {
-                self.place.host().await?.client(KIND).await?
+                self.place.ready_host().await?.client(KIND).await?
             }
         };
         stopped.stop_daemon().await?;

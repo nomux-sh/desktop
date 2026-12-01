@@ -124,7 +124,10 @@ pub fn rail(hosts: &Hosts, selection: &Selection) -> Vec<RailTile> {
 
 fn host_tile(entry: &HostEntry, label: String, selection: &Selection) -> RailTile {
     let open = selection.host() == &entry.id;
-    let lost = matches!(entry.link, Link::Down { .. } | Link::Blocked { .. });
+    let lost = matches!(
+        entry.link,
+        Link::Down { .. } | Link::Blocked { .. } | Link::NeedsInstall(_)
+    );
     let state = if lost {
         Some(GlyphState::Error)
     } else {

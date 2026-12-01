@@ -615,6 +615,9 @@ impl Workbench {
             HostUpdate::ConnectionLost(reason) => self.set_link(host, Link::Down { reason }, cx),
             HostUpdate::Connected => self.set_link(host, Link::Up, cx),
             HostUpdate::Blocked(reason) => self.set_link(host, Link::Blocked { reason }, cx),
+            HostUpdate::NeedsInstall(finding) => {
+                self.set_link(host, Link::NeedsInstall(finding), cx);
+            }
             HostUpdate::Failed(message) => {
                 let message = match host {
                     HostId::Local => message,
@@ -1028,8 +1031,8 @@ impl Workbench {
             ),
             (HostId::Remote(_), Link::Connecting) => (
                 format!("Connecting to {name}"),
-                "nomux connects through SSH, and copies its programs to the host if they are \
-                 missing."
+                "nomux connects through SSH and looks at the host. It writes nothing there until \
+                 you agree."
                     .to_owned(),
                 "Connect again now",
             ),
@@ -1041,6 +1044,11 @@ impl Workbench {
                 ),
                 "Connect again now",
             ),
+            (_, Link::NeedsInstall(finding)) => (
+                finding.headline(),
+                finding.detail(self.sessions_on(host)),
+                finding.action_label(),
+            ),
             (HostId::Remote(_), Link::Blocked { reason }) => (
                 format!("nomux cannot connect to {name}"),
                 reason.clone(),
@@ -1048,11 +1056,16 @@ impl Workbench {
             ),
         };
         let connections = self.connections.get(host).cloned();
+        let install = matches!(link, Link::NeedsInstall(_));
         let action = nomux_sidebar::button(&self.theme, label)
             .id("connect-again")
             .on_click(move |_, _, _| {
                 if let Some(connection) = &connections {
-                    connection.send(HostRequest::ConnectNow);
+                    connection.send(if install {
+                        HostRequest::Install
+                    } else {
+                        HostRequest::ConnectNow
+                    });
                 }
             });
         if let (HostId::Remote(_), Link::Blocked { reason }) = (host, link)
@@ -1061,6 +1074,13 @@ impl Workbench {
             return host_key_card::card(&self.theme, &name, &key, action).into_any_element();
         }
         card::card(&self.theme, headline, detail, action).into_any_element()
+    }
+
+    /// The number of sessions that the client shows for `host`, `None`
+    /// before the first list.
+    fn sessions_on(&self, host: &HostId) -> Option<usize> {
+        let entry = self.hosts.get(host).filter(|entry| entry.loaded)?;
+        Some(entry.state.shown_sessions().count())
     }
 
     fn empty_state(&self, message: &str, cx: &mut Context<Self>) -> AnyElement {
