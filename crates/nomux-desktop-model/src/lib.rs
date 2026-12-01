@@ -53,7 +53,7 @@ mod version;
 pub use age::format_age;
 pub use daemon_support::{DaemonSupport, MINIMUM_DAEMON_VERSION, daemon_support};
 pub use glyph_state::GlyphState;
-pub use host_state::{HostState, Reload, project_name};
+pub use host_state::{HostState, Reload, project_name, shown_count};
 pub use line_editor::LineEditor;
 pub use selection::{ProjectView, Selection};
 pub use tabs::{TabItem, Tabs};

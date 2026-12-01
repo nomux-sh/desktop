@@ -226,6 +226,12 @@ impl HostState {
     }
 }
 
+/// The number of sessions in `sessions` that the client shows.
+#[must_use]
+pub fn shown_count(sessions: &[Session]) -> usize {
+    sessions.iter().filter(|session| is_shown(session)).count()
+}
+
 fn is_shown(session: &Session) -> bool {
     !matches!(session.state, SessionState::Ended | SessionState::Damaged)
 }

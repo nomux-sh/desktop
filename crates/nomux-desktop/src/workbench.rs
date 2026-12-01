@@ -236,7 +236,7 @@ impl Workbench {
             fixed_appearance,
             host: HostState::default(),
             selection: Selection::default(),
-            connection,
+            connection: connection.clone(),
             notifier: Notifier::new(now_ms(), settings::notifications()),
             rail: cx.new(|_| {
                 let handlers = RailHandlers {
@@ -270,7 +270,7 @@ impl Workbench {
             on_choose,
             on_dismiss,
             rename: None,
-            update_notice: cx.new(|cx| UpdateNotice::new(theme, cx)),
+            update_notice: cx.new(|cx| UpdateNotice::new(theme, connection.clone(), cx)),
             settings_window: None,
             measurement,
             _tasks: vec![updates_task, ages_task],
@@ -385,9 +385,6 @@ impl Workbench {
             window.focus(&self.focus, cx);
         }
         self.sync_selection();
-        let sessions = self.host.shown_sessions().count();
-        self.update_notice
-            .update(cx, |notice, _| notice.set_session_count(sessions));
         let tiles = rail::rail(&self.host, &self.selection);
         let unset_tools = self.onboarding.read(cx).unset_programs();
         let content = sidebar_with_unset_tools(

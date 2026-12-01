@@ -13,8 +13,9 @@ use nomux_client::{
     AgentTree, Client, ClientError, ClientKind, Host, HostEvent, NewSession, ProjectWorktrees,
     Session, Workspace,
 };
-use nomux_desktop_model::Reload;
+use nomux_desktop_model::{Reload, shown_count};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::oneshot;
 use tokio::time::{interval, sleep_until};
 
 use crate::attach::AttachRequest;
@@ -71,6 +72,9 @@ pub enum HostRequest {
     ReplaceDaemon,
     /// Connect now, without the wait of the retry.
     ConnectNow,
+    /// Ask the daemon for the number of sessions that run. The reply is
+    /// `None` if the daemon does not answer.
+    CountSessions(oneshot::Sender<Option<usize>>),
 }
 
 /// What the connection thread tells the UI.
@@ -196,6 +200,11 @@ pub(crate) async fn control_request(
         HostRequest::KillSession { id } => {
             let killed = control.kill_session(&id).await;
             reload_after_change(control, killed, updates).await
+        }
+        HostRequest::CountSessions(reply) => {
+            let sessions = control.list_sessions(false).await;
+            let _ = reply.send(sessions.as_deref().ok().map(shown_count));
+            sessions.map(drop)
         }
         HostRequest::Attach(_) | HostRequest::ReplaceDaemon | HostRequest::ConnectNow => Ok(()),
     }
