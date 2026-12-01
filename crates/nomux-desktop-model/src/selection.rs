@@ -27,13 +27,14 @@ impl ProjectView {
     }
 }
 
-/// The selected Project, the selected session and the open Groups of the
-/// rail.
+/// The selected Project, the selected session, the open Groups of the rail
+/// and the closed worktrees of the sidebar.
 #[derive(Debug, Clone, Default)]
 pub struct Selection {
     project: Option<ProjectView>,
     session: Option<String>,
     open_groups: HashSet<String>,
+    closed_worktrees: HashSet<String>,
 }
 
 impl Selection {
@@ -60,6 +61,19 @@ impl Selection {
     pub fn toggle_group(&mut self, group_id: &str) {
         if !self.open_groups.remove(group_id) {
             self.open_groups.insert(group_id.to_owned());
+        }
+    }
+
+    /// `true` unless the user closed the worktree with this path.
+    #[must_use]
+    pub fn is_worktree_open(&self, path: &str) -> bool {
+        !self.closed_worktrees.contains(path)
+    }
+
+    /// Closes an open worktree and opens a closed one.
+    pub fn toggle_worktree(&mut self, path: &str) {
+        if !self.closed_worktrees.remove(path) {
+            self.closed_worktrees.insert(path.to_owned());
         }
     }
 

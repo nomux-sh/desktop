@@ -112,6 +112,14 @@ While the link is down, the window keeps the last screen under a dimming, and th
 - **Failures.** Before the first list of the sessions a failure is the text of the empty state. After it, a dialog of the system shows it, because the main area shows a terminal.
 - **The name of a row.** The name of the session, else the name of its directory (`~` for the home directory), else its program. A shell row shows, after the name, the tool that the daemon reports for the session, else the program of its command. The protocol has no foreground program of the terminal: `AgentStatus.tool` is the only program name that a client gets.
 
+## Worktrees
+
+`HostState` holds the worktrees of each Project, from the request `Worktree.List` of the daemon. The client loads them with the list of the sessions, when a session comes or goes, and when a Project is added: the daemon has no worktree event for the client yet. A daemon that does not know the request gives no worktree, and the sidebar then shows no worktree row. The client runs no git command.
+
+- `nomux_desktop_model::tree` places a session in the worktree whose path contains its working directory (the longest path if two do). A session in no worktree stays directly under the Project. A session in a worktree outside the directory of the Project still belongs to the Project.
+- `nomux_desktop_model::sidebar` gives the sidebar the worktree rows and the session rows. A Project with less than two worktrees has no worktree row, and its sessions are at level 1 as before.
+- `Selection` holds the closed worktrees. A click on a worktree row closes or opens it: only the sequence of the rows changes. A row that moves paints again, a row that does not move comes from the cache, and no terminal tab is touched.
+
 ## Attention list
 
 The list at the top of the sidebar shows the sessions of all Projects that need the user. `nomux-desktop-model::attention` builds it from the Agent runs of `HostState`; the sidebar view paints it below the header as rows of the same anatomy as a Session row, under the label "Attention".
@@ -208,7 +216,7 @@ The budget of the desktop client is an idle footprint of at most 110 MB for a wi
 
 ### Tests
 
-- `nomux-sidebar/tests/row_paints.rs` counts the paints of each Session row for a sequence of events of the host: only the row whose values changed paints, a tick of the clock paints only the working row, and a frame without a change paints nothing.
+- `nomux-sidebar/tests/row_paints.rs` counts the paints of each Session row for a sequence of events of the host: only the row whose values changed paints, a tick of the clock paints only the working row, and a frame without a change paints nothing. Closing and opening a worktree paints its row, and not the rows that do not move.
 - The smoke test checks that the window asks for no frame in 2 seconds without a change, after it showed the screen of a session.
 - `nomux-desktop-model/tests/motion.rs` has the rules of the clocks.
 

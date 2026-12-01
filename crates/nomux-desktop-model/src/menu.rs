@@ -21,6 +21,11 @@ pub enum MenuTarget {
         /// The number of open tabs.
         tab_count: usize,
     },
+    /// A worktree row of the sidebar.
+    Worktree {
+        /// The path of the worktree.
+        path: String,
+    },
     /// The tile of a Project in the rail.
     Project {
         /// The node identifier of the Project.
@@ -41,6 +46,8 @@ pub enum MenuCommand {
     CloseOtherTabs(String),
     /// Asks, then ends the session.
     KillSession(String),
+    /// Starts a session in the directory of a worktree.
+    NewSessionInWorktree(String),
     /// Starts a session in the directory of the Project (node identifier).
     NewSessionInProject(String),
     /// Removes the Project from the workspace tree. No file and no session
@@ -108,6 +115,10 @@ pub fn entries(target: &MenuTarget) -> Vec<MenuEntry> {
             }
             entries
         }
+        MenuTarget::Worktree { path } => vec![MenuEntry::new(
+            "New session",
+            MenuCommand::NewSessionInWorktree(path.clone()),
+        )],
         MenuTarget::Project { id } => vec![
             MenuEntry::new("New session", MenuCommand::NewSessionInProject(id.clone())),
             MenuEntry::new(

@@ -3072,7 +3072,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.61.2",
+ "windows-core 0.57.0",
 ]
 
 [[package]]
@@ -3878,7 +3878,7 @@ dependencies = [
 [[package]]
 name = "nomux-client"
 version = "0.5.0"
-source = "git+https://github.com/nomux-sh/nomux?rev=6c961bb0930f7cbf86e82658a7da69dd14f609d4#6c961bb0930f7cbf86e82658a7da69dd14f609d4"
+source = "git+https://github.com/nomux-sh/nomux?rev=1635b097a2a477f84a6e39eec8b729bc6a7db796#1635b097a2a477f84a6e39eec8b729bc6a7db796"
 dependencies = [
  "flate2",
  "nomux-core",
@@ -3897,7 +3897,7 @@ dependencies = [
 [[package]]
 name = "nomux-core"
 version = "0.5.0"
-source = "git+https://github.com/nomux-sh/nomux?rev=6c961bb0930f7cbf86e82658a7da69dd14f609d4#6c961bb0930f7cbf86e82658a7da69dd14f609d4"
+source = "git+https://github.com/nomux-sh/nomux?rev=1635b097a2a477f84a6e39eec8b729bc6a7db796#1635b097a2a477f84a6e39eec8b729bc6a7db796"
 dependencies = [
  "rustix",
  "toml_edit 0.25.21+spec-1.1.0",
@@ -3938,9 +3938,9 @@ dependencies = [
 
 [[package]]
 name = "nomux-proto"
-version = "0.12.0"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "052257823d4c7d8ca177286428bb1baa142f3384296b66d537df02f67d820763"
+checksum = "70c8874a0feb18a54ea7255dfe458878bbe66d6beff40c8153bdc42667656a2c"
 dependencies = [
  "prost",
 ]
@@ -3958,12 +3958,12 @@ dependencies = [
 [[package]]
 name = "nomux-status"
 version = "0.5.0"
-source = "git+https://github.com/nomux-sh/nomux?rev=6c961bb0930f7cbf86e82658a7da69dd14f609d4#6c961bb0930f7cbf86e82658a7da69dd14f609d4"
+source = "git+https://github.com/nomux-sh/nomux?rev=1635b097a2a477f84a6e39eec8b729bc6a7db796#1635b097a2a477f84a6e39eec8b729bc6a7db796"
 
 [[package]]
 name = "nomux-term"
 version = "0.5.0"
-source = "git+https://github.com/nomux-sh/nomux?rev=6c961bb0930f7cbf86e82658a7da69dd14f609d4#6c961bb0930f7cbf86e82658a7da69dd14f609d4"
+source = "git+https://github.com/nomux-sh/nomux?rev=1635b097a2a477f84a6e39eec8b729bc6a7db796#1635b097a2a477f84a6e39eec8b729bc6a7db796"
 dependencies = [
  "alacritty_terminal",
  "base64 0.23.1",
@@ -3992,7 +3992,7 @@ dependencies = [
 [[package]]
 name = "nomux-transport"
 version = "0.5.0"
-source = "git+https://github.com/nomux-sh/nomux?rev=6c961bb0930f7cbf86e82658a7da69dd14f609d4#6c961bb0930f7cbf86e82658a7da69dd14f609d4"
+source = "git+https://github.com/nomux-sh/nomux?rev=1635b097a2a477f84a6e39eec8b729bc6a7db796#1635b097a2a477f84a6e39eec8b729bc6a7db796"
 dependencies = [
  "base64 0.23.1",
  "hmac 0.13.0",
@@ -5198,7 +5198,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ad9c5423459fa2f729b8d9235fab810aa29628b171467744fc86d21460ad70d"
 dependencies = [
  "anyhow",
- "itertools 0.14.0",
+ "itertools 0.13.0",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -6553,7 +6553,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

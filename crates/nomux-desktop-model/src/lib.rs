@@ -7,6 +7,7 @@
 //!   without a Project), a session, and the open Groups of the rail.
 //! - [`rail`] and [`sidebar`]: the content of the project rail and of the
 //!   sidebar, as plain data for a view.
+//! - [`tree`]: which worktree holds a session.
 //! - [`Tabs`]: the open terminal tabs, the active one, and their saved
 //!   state.
 //! - [`menu`]: the choices of the context menus.
@@ -41,6 +42,7 @@ mod selection;
 pub mod sidebar;
 mod switch_lines;
 mod tabs;
+pub mod tree;
 pub mod update;
 mod version;
 

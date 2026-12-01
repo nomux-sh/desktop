@@ -46,6 +46,7 @@ fn session(id: &str) -> Session {
         attached_clients: 0,
         hibernation: None,
         pinned: false,
+        sandbox: None,
     }
 }
 
@@ -292,4 +293,99 @@ fn opening_and_closing_a_tab_paints_only_its_row(cx: &mut TestAppContext) {
     assert!(sidebar.read_with(cx, |view, cx| {
         view.rows().iter().all(|row| !row.read(cx).row().has_tab)
     }));
+}
+
+fn worktree(path: &str) -> nomux_client::Worktree {
+    nomux_client::Worktree {
+        path: path.to_owned(),
+        branch: Some("main".to_owned()),
+        head: None,
+        is_main: false,
+        is_bare: false,
+        state: nomux_client::WorktreeState::Idle,
+        flags: Vec::new(),
+        session_ids: Vec::new(),
+        size: None,
+        last_activity_at_ms: None,
+        merged_by: nomux_client::MergedBy::None,
+        unpushed_commits: 0,
+        refusals: Vec::new(),
+        ignored_user_paths: Vec::new(),
+        locked_reason: None,
+        facts_unavailable_reason: None,
+        tool: None,
+        mark: nomux_client::Mark::None,
+        trash_id: None,
+    }
+}
+
+/// The sessions `a` and `b` in the worktree `one`, `c` in the worktree
+/// `two`.
+fn host_with_worktrees() -> (HostState, Selection) {
+    let (mut host, selection) = host();
+    let mut sessions = vec![session("a"), session("b"), session("c")];
+    sessions[0].working_directory = Some(PathBuf::from("/home/user/web/one"));
+    sessions[1].working_directory = Some(PathBuf::from("/home/user/web/one/src"));
+    sessions[2].working_directory = Some(PathBuf::from("/home/user/web/two"));
+    host.set_sessions(sessions);
+    host.set_worktrees(vec![nomux_client::ProjectWorktrees {
+        project_id: "web".to_owned(),
+        unavailable_reason: None,
+        base_branch: None,
+        last_fetch_at_ms: None,
+        free_bytes: None,
+        file_system_bytes: None,
+        worktrees: vec![
+            worktree("/home/user/web/one"),
+            worktree("/home/user/web/two"),
+        ],
+    }]);
+    (host, selection)
+}
+
+fn worktree_paints(view: &Entity<SidebarView>, cx: &mut VisualTestContext) -> Vec<u64> {
+    view.read_with(cx, |view, cx| {
+        view.worktree_rows()
+            .iter()
+            .map(|row| row.read(cx).paints())
+            .collect()
+    })
+}
+
+#[gpui::test]
+fn closing_and_opening_a_worktree_paints_only_its_row(cx: &mut TestAppContext) {
+    let theme = DesktopTheme::for_appearance(true);
+    let sidebar = cx.new(|_| {
+        SidebarView::new(
+            theme,
+            Rc::new(|_, _, _| {}),
+            Rc::new(|_, _, _| {}),
+            Rc::new(|_, _, _| {}),
+        )
+    });
+    let root = sidebar.clone();
+    let (_, cx) = cx.add_window_view(|_, _| Root { sidebar: root });
+    let (host, mut selection) = host_with_worktrees();
+
+    let first = show(&host, &selection, &sidebar, cx);
+    let ids: Vec<&str> = first.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(ids, ["a", "b", "c"]);
+    assert_eq!(paints(&first), [1, 1, 1]);
+    assert_eq!(worktree_paints(&sidebar, cx), [1, 1]);
+
+    // `two` closes: its row paints and `c` goes. The rows above do not move
+    // and do not paint.
+    selection.toggle_worktree("/home/user/web/two");
+    assert_eq!(paints(&show(&host, &selection, &sidebar, cx)), [1, 1]);
+    assert_eq!(worktree_paints(&sidebar, cx), [1, 2]);
+
+    // A frame without a change paints nothing.
+    assert_eq!(paints(&draw(&sidebar, cx)), [1, 1]);
+    assert_eq!(worktree_paints(&sidebar, cx), [1, 2]);
+
+    // `two` opens: its row paints and `c` comes back; the rows above do not
+    // paint.
+    selection.toggle_worktree("/home/user/web/two");
+    assert_eq!(paints(&show(&host, &selection, &sidebar, cx)), [1, 1, 1]);
+    assert_eq!(worktree_paints(&sidebar, cx), [1, 3]);
 }

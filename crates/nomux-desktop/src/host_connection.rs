@@ -10,7 +10,8 @@ use std::thread;
 use std::time::Duration;
 
 use nomux_client::{
-    AgentTree, Client, ClientError, ClientKind, Host, HostEvent, NewSession, Session, Workspace,
+    AgentTree, Client, ClientError, ClientKind, Host, HostEvent, NewSession, ProjectWorktrees,
+    Session, Workspace,
 };
 use nomux_desktop_model::Reload;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -81,10 +82,12 @@ pub enum HostUpdate {
     Sessions(Vec<Session>),
     /// The Agent runs.
     AgentTree(AgentTree),
+    /// The worktrees of each Project. Empty if the daemon cannot list them.
+    Worktrees(Vec<ProjectWorktrees>),
     /// An event of the host.
     Event(HostEvent),
     /// The session that a [`HostRequest::CreateSession`] started.
-    SessionCreated(Session),
+    SessionCreated(Box<Session>),
     /// The node identifier of the Project that a [`HostRequest::AddProject`]
     /// added. The workspace tree that has it came before.
     ProjectAdded(String),
@@ -234,7 +237,19 @@ pub(crate) async fn load(
     if reload.agent_tree {
         let _ = updates.send(HostUpdate::AgentTree(control.agent_tree(true).await?));
     }
+    if reload.worktrees {
+        let _ = updates.send(HostUpdate::Worktrees(worktrees(control).await?));
+    }
     Ok(())
+}
+
+/// The worktrees of each Project. A daemon that has no worktree request
+/// answers with a failure: the sidebar then shows no worktree row.
+async fn worktrees(control: &mut Client) -> Result<Vec<ProjectWorktrees>, ClientError> {
+    match control.worktrees(None, false).await {
+        Err(ClientError::Failed(_)) => Ok(Vec::new()),
+        result => result,
+    }
 }
 
 async fn create_session(
@@ -248,15 +263,17 @@ async fn create_session(
             working_directory: directory,
             name: None,
             reuse_existing: false,
+            sandbox: None,
         })
         .await?;
-    let _ = updates.send(HostUpdate::SessionCreated(session));
+    let _ = updates.send(HostUpdate::SessionCreated(Box::new(session)));
     load(
         control,
         Reload {
             sessions: true,
             agent_tree: true,
             workspace: false,
+            worktrees: true,
         },
         updates,
     )
@@ -276,6 +293,7 @@ async fn add_project(
             sessions: false,
             agent_tree: false,
             workspace: true,
+            worktrees: true,
         },
         updates,
     )

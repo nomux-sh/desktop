@@ -71,6 +71,7 @@ pub(crate) fn session(id: &str, directory: &str, command: &str, state: SessionSt
         attached_clients: 0,
         hibernation: None,
         pinned: false,
+        sandbox: None,
     }
 }
 

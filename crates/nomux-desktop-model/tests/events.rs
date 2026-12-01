@@ -38,6 +38,7 @@ fn a_run_of_an_unknown_session_loads_the_sessions_again() {
         unknown,
         Reload {
             sessions: true,
+            worktrees: true,
             ..Reload::default()
         }
     );
@@ -88,6 +89,7 @@ fn a_missed_workspace_change_loads_the_tree_again() {
         gap,
         Reload {
             workspace: true,
+            worktrees: true,
             ..Reload::default()
         }
     );

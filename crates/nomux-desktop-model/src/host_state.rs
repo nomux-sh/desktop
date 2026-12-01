@@ -4,10 +4,12 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use nomux_client::{
-    AgentRun, AgentTree, Applied, EventBody, HostEvent, NodeKind, Session, SessionState, Workspace,
+    AgentRun, AgentTree, Applied, EventBody, HostEvent, NodeKind, ProjectWorktrees, Session,
+    SessionState, Workspace, WorkspaceChange, Worktree,
 };
 
 use crate::selection::ProjectView;
+use crate::tree;
 
 /// What the client must load again from the daemon.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -18,6 +20,8 @@ pub struct Reload {
     pub workspace: bool,
     /// The Agent run of each session.
     pub agent_tree: bool,
+    /// The worktrees of each Project.
+    pub worktrees: bool,
 }
 
 impl Reload {
@@ -26,6 +30,7 @@ impl Reload {
         sessions: true,
         workspace: true,
         agent_tree: true,
+        worktrees: true,
     };
 
     /// `true` if nothing must be loaded.
@@ -41,6 +46,7 @@ pub struct HostState {
     workspace: Workspace,
     sessions: Vec<Session>,
     runs: HashMap<String, AgentRun>,
+    worktrees: HashMap<String, Vec<Worktree>>,
 }
 
 impl HostState {
@@ -63,6 +69,32 @@ impl HostState {
             .collect();
     }
 
+    /// Takes the worktrees that the daemon sent. A Project that has no
+    /// worktree list (not a git repository) has no entry. A bare entry and
+    /// a worktree in the trash place are not kept: no session runs there
+    /// and the sidebar does not show them.
+    pub fn set_worktrees(&mut self, projects: Vec<ProjectWorktrees>) {
+        self.worktrees = projects
+            .into_iter()
+            .filter(|project| project.unavailable_reason.is_none())
+            .map(|project| {
+                let shown = project
+                    .worktrees
+                    .into_iter()
+                    .filter(|worktree| !worktree.is_bare && worktree.trash_id.is_none())
+                    .collect();
+                (project.project_id, shown)
+            })
+            .collect();
+    }
+
+    /// The worktrees of the Project `project_id`, the main worktree first.
+    /// Empty for a Project that is not a git repository.
+    #[must_use]
+    pub fn worktrees_of(&self, project_id: &str) -> &[Worktree] {
+        self.worktrees.get(project_id).map_or(&[], Vec::as_slice)
+    }
+
     /// Applies one event of the host and returns what the client must load
     /// again.
     ///
@@ -77,6 +109,7 @@ impl HostState {
                 self.runs.insert(run.session_id.clone(), (**run).clone());
                 Reload {
                     sessions: !known,
+                    worktrees: !known,
                     ..Reload::default()
                 }
             }
@@ -84,14 +117,20 @@ impl HostState {
                 self.runs.remove(session_id);
                 Reload {
                     sessions: true,
+                    worktrees: true,
                     ..Reload::default()
                 }
             }
             EventBody::WorkspaceChanged { revision, change } => {
                 match self.workspace.apply(*revision, change) {
+                    Applied::Changed if matches!(change, WorkspaceChange::Added { .. }) => Reload {
+                        worktrees: true,
+                        ..Reload::default()
+                    },
                     Applied::Changed | Applied::Included => Reload::default(),
                     Applied::Missed => Reload {
                         workspace: true,
+                        worktrees: true,
                         ..Reload::default()
                     },
                 }
@@ -161,12 +200,23 @@ impl HostState {
         }
     }
 
-    /// The identifier of the Project of a session.
+    /// The identifier of the Project of a session: the Project whose
+    /// directory has the working directory, else the Project that has a
+    /// worktree with it. A linked worktree can be outside the directory of
+    /// its Project.
     #[must_use]
     pub fn project_of(&self, session: &Session) -> Option<&str> {
         session
             .project(&self.workspace.tree)
             .map(|node| node.id.as_str())
+            .or_else(|| self.project_with_worktree_of(session))
+    }
+
+    fn project_with_worktree_of(&self, session: &Session) -> Option<&str> {
+        self.worktrees
+            .iter()
+            .find(|(_, worktrees)| tree::owner_of_session(worktrees, session).is_some())
+            .map(|(project_id, _)| project_id.as_str())
     }
 
     /// `true` if a shown session has no Project.
