@@ -1,15 +1,17 @@
-//! The dialog that asks for the new name of a session: one line of text over
-//! the window. Enter gives the name, Escape cancels, and an empty line
+//! The dialog that asks for the new name of a session: one line of text in a
+//! modal dialog. Enter gives the name, Escape cancels, and an empty line
 //! clears the name.
 
 use std::rc::Rc;
 
 use gpui::{
     App, ClipboardItem, Context, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, Render, Styled, Window, div,
+    KeyDownEvent, ParentElement, Render, StatefulInteractiveElement, Styled, Window, div,
 };
 use nomux_desktop_model::LineEditor;
 use nomux_desktop_theme::{ColorToken, DesktopTheme, LengthToken, TextStyle};
+
+use crate::modal;
 
 /// What the dialog tells its owner: the new name, or `None` to clear it.
 pub(crate) type SubmitHandler = Rc<dyn Fn(Option<String>, &mut Window, &mut App)>;
@@ -20,6 +22,8 @@ pub(crate) struct RenameDialog {
     theme: DesktopTheme,
     editor: LineEditor,
     focus: FocusHandle,
+    rename: FocusHandle,
+    cancel: FocusHandle,
     on_submit: SubmitHandler,
     on_cancel: CancelHandler,
 }
@@ -36,6 +40,8 @@ impl RenameDialog {
             theme,
             editor: LineEditor::new(name),
             focus: cx.focus_handle(),
+            rename: cx.focus_handle(),
+            cancel: cx.focus_handle(),
             on_submit,
             on_cancel,
         }
@@ -44,12 +50,15 @@ impl RenameDialog {
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         match keystroke.key.as_str() {
-            "enter" => {
-                let name = self.editor.text().trim();
-                let name = (!name.is_empty()).then(|| name.to_owned());
-                (self.on_submit)(name, window, cx);
-            }
+            "enter" => self.submit(window, cx),
             "escape" => (self.on_cancel)(window, cx),
+            "tab" => {
+                let order = [&self.focus, &self.cancel, &self.rename];
+                modal::move_focus(&order, keystroke.modifiers.shift, window, cx);
+            }
+            "space" if self.cancel.is_focused(window) => (self.on_cancel)(window, cx),
+            "space" if self.rename.is_focused(window) => self.submit(window, cx),
+            _ if !self.focus.is_focused(window) => {}
             "backspace" => self.editor.backspace(),
             "delete" => self.editor.delete(),
             "left" => self.editor.left(),
@@ -65,6 +74,12 @@ impl RenameDialog {
         }
         cx.stop_propagation();
         cx.notify();
+    }
+
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.editor.text().trim();
+        let name = (!name.is_empty()).then(|| name.to_owned());
+        (self.on_submit)(name, window, cx);
     }
 
     fn paste(&mut self, cx: &mut Context<Self>) {
@@ -87,71 +102,43 @@ impl Render for RenameDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = &self.theme;
         let metrics = theme.metrics();
-        let title = theme.font(TextStyle::Title);
-        let row = theme.font(TextStyle::Row);
-        let meta = theme.font(TextStyle::Meta);
         let (before, after) = self.editor.split();
-        let text = |style: gpui::Div| {
-            style
-                .font_family(row.family.clone())
-                .text_size(theme.font_size(TextStyle::Row))
-                .text_color(theme.color(ColorToken::TextPrimary))
-        };
         let cursor = div()
             .w(theme.length(LengthToken::FocusRingWidth))
             .h(theme.length(LengthToken::SizeIcon))
             .bg(theme.color(ColorToken::Accent));
-        div()
-            .id("rename-dialog")
-            .absolute()
-            .inset_0()
+        let line = modal::text(theme, TextStyle::Row, ColorToken::TextPrimary)
             .flex()
-            .items_start()
-            .justify_center()
-            .pt(theme.length(LengthToken::Space4) * 4.0)
-            .occlude()
+            .items_center()
+            .h(metrics.control_height)
+            .px(metrics.padding)
+            .rounded(theme.length(LengthToken::RadiusButton))
+            .bg(theme.color(ColorToken::SurfaceSunken))
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .child(before.to_owned())
+            .child(cursor)
+            .child(after.to_owned());
+        let hint = modal::text(theme, TextStyle::Meta, ColorToken::TextMuted)
+            .child("Enter renames. Escape cancels. An empty name clears the name.");
+        let buttons = modal::button_row(
+            theme,
+            modal::primary_button(theme, "rename-submit", "Rename", &self.rename)
+                .on_click(cx.listener(|dialog, _, window, cx| dialog.submit(window, cx))),
+            Some(
+                modal::secondary_button(theme, "rename-cancel", "Cancel", &self.cancel)
+                    .on_click(cx.listener(|dialog, _, window, cx| (dialog.on_cancel)(window, cx))),
+            ),
+        );
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(theme.length(LengthToken::Space2))
+            .child(line)
+            .child(hint)
+            .child(buttons);
+        modal::modal(theme, "rename-dialog", "Rename session", body)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key_down))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.length(LengthToken::Space2))
-                    .w(theme.length(LengthToken::Space4) * 18.0)
-                    .p(metrics.padding)
-                    .rounded(theme.length(LengthToken::RadiusRaised))
-                    .border(theme.length(LengthToken::LineWidth))
-                    .border_color(theme.color(ColorToken::LineDivider))
-                    .bg(theme.color(ColorToken::SurfaceRaised))
-                    .child(
-                        div()
-                            .font_family(title.family)
-                            .font_weight(title.weight)
-                            .text_size(theme.font_size(TextStyle::Title))
-                            .text_color(theme.color(ColorToken::TextPrimary))
-                            .child("Rename session"),
-                    )
-                    .child(
-                        text(div())
-                            .flex()
-                            .items_center()
-                            .h(metrics.control_height)
-                            .px(metrics.padding)
-                            .rounded(theme.length(LengthToken::RadiusButton))
-                            .bg(theme.color(ColorToken::SurfaceSunken))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .child(before.to_owned())
-                            .child(cursor)
-                            .child(after.to_owned()),
-                    )
-                    .child(
-                        div()
-                            .font_family(meta.family)
-                            .text_size(theme.font_size(TextStyle::Meta))
-                            .text_color(theme.color(ColorToken::TextMuted))
-                            .child("Enter renames. Escape cancels. An empty name clears the name."),
-                    ),
-            )
     }
 }

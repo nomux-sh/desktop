@@ -22,8 +22,10 @@
 //! - `--capture-wait <seconds>`: with `--capture`, waits before the frame.
 //! - `--capture-settings`: with `--capture`, the frame is the settings
 //!   window.
-//! - `--capture-setup intro|review`: with `--capture`, opens the setup of the
-//!   worktrees in the frame.
+//! - `--capture-setup intro|review|agent`: with `--capture`, opens a setup in
+//!   the frame.
+//! - `--capture-rename`: with `--capture`, opens the dialog that renames the
+//!   first session in the frame.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -51,6 +53,8 @@ struct Options {
     capture_wait: std::time::Duration,
     #[cfg(feature = "frame-capture")]
     capture_setup: Option<nomux_desktop::capture::CaptureSetup>,
+    #[cfg(feature = "frame-capture")]
+    capture_rename: bool,
 }
 
 fn parse_options() -> Result<Options, String> {
@@ -72,6 +76,8 @@ fn parse_options() -> Result<Options, String> {
         capture_wait: std::time::Duration::ZERO,
         #[cfg(feature = "frame-capture")]
         capture_setup: None,
+        #[cfg(feature = "frame-capture")]
+        capture_rename: false,
     };
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
@@ -127,13 +133,15 @@ fn parse_options() -> Result<Options, String> {
                 options.capture_wait = std::time::Duration::from_secs(seconds);
             }
             #[cfg(feature = "frame-capture")]
+            "--capture-rename" => options.capture_rename = true,
+            #[cfg(feature = "frame-capture")]
             "--capture-setup" => {
                 options.capture_setup = Some(
                     arguments
                         .next()
                         .as_deref()
                         .and_then(nomux_desktop::capture::CaptureSetup::parse)
-                        .ok_or("--capture-setup needs `intro` or `review`")?,
+                        .ok_or("--capture-setup needs `intro`, `review` or `agent`")?,
                 );
             }
             other => return Err(format!("unknown argument `{other}`")),
@@ -220,6 +228,11 @@ fn main() -> ExitCode {
                                 if let Some(step) = options.capture_setup {
                                     let _ = handle.update(cx, |workbench, window, cx| {
                                         workbench.open_setup_for_capture(step, window, cx);
+                                    });
+                                }
+                                if options.capture_rename {
+                                    let _ = handle.update(cx, |workbench, window, cx| {
+                                        workbench.open_rename_for_capture(window, cx);
                                     });
                                 }
                                 if let Some(menu) = options.capture_menu {

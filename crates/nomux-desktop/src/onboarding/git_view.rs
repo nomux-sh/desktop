@@ -1,13 +1,12 @@
 //! What the setup of the worktrees shows: the introduction, and the exact
 //! permissions that the git extension gets.
 
-use gpui::{
-    Context, Div, InteractiveElement, ParentElement, StatefulInteractiveElement, Styled, div,
-};
+use gpui::{Context, Div, ParentElement, StatefulInteractiveElement, Styled, div};
 use nomux_desktop_model::onboarding::{GIT_EXTENSION_ID, GitPlan};
 use nomux_desktop_theme::{ColorToken, LengthToken, TextStyle};
 
 use super::Setup;
+use crate::check_box::check_box;
 
 impl Setup {
     pub(super) fn git_introduction(&self) -> Vec<Div> {
@@ -66,7 +65,6 @@ impl Setup {
 
     fn permission_line(&self, text: impl Into<gpui::SharedString>) -> Div {
         self.text(TextStyle::Code, ColorToken::TextSecondary)
-            .whitespace_nowrap()
             .child(text.into())
     }
 
@@ -75,18 +73,16 @@ impl Setup {
         plan: &GitPlan,
         cx: &mut Context<Self>,
     ) -> impl gpui::IntoElement {
-        let mark = if plan.also_for_later_projects {
-            "[x]"
-        } else {
-            "[ ]"
-        };
-        self.text(TextStyle::Row, ColorToken::TextPrimary)
-            .id("onboarding-also-later")
-            .cursor_pointer()
-            .child(format!("{mark} Also for Projects that I add later"))
-            .on_click(cx.listener(|setup, _, window, cx| {
-                setup.toggle_also_for_later_projects(window, cx);
-            }))
+        check_box(
+            &self.theme,
+            "onboarding-also-later",
+            "Also for Projects that I add later",
+            plan.also_for_later_projects,
+            &self.controls.check_box,
+        )
+        .on_click(cx.listener(|setup, _, window, cx| {
+            setup.toggle_also_for_later_projects(window, cx);
+        }))
     }
 }
 

@@ -39,7 +39,25 @@ pub(crate) struct Setup {
     worker: Option<Worker>,
     nomux_on_search_path: bool,
     focus: FocusHandle,
+    controls: Controls,
     _updates: Option<Task<()>>,
+}
+
+/// The controls of a dialog that take the focus.
+struct Controls {
+    check_box: FocusHandle,
+    primary: FocusHandle,
+    secondary: FocusHandle,
+}
+
+impl Controls {
+    fn new(cx: &mut Context<Setup>) -> Self {
+        Self {
+            check_box: cx.focus_handle(),
+            primary: cx.focus_handle(),
+            secondary: cx.focus_handle(),
+        }
+    }
 }
 
 impl EventEmitter<Changed> for Setup {}
@@ -66,6 +84,7 @@ impl Setup {
             worker: None,
             nomux_on_search_path: true,
             focus: cx.focus_handle(),
+            controls: Controls::new(cx),
             _updates: None,
         }
     }
@@ -140,17 +159,22 @@ impl Setup {
         }
     }
 
-    /// Opens the setup of the worktrees to `step` for the picture of the
-    /// capture mode.
+    /// Opens a setup to `step` for the picture of the capture mode.
     #[cfg(feature = "frame-capture")]
-    pub(crate) fn open_git_for_capture(
+    pub(crate) fn open_for_capture(
         &mut self,
         step: crate::capture::CaptureSetup,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.change(window, cx, Onboarding::open_git);
-        if step == crate::capture::CaptureSetup::Review {
+        use crate::capture::CaptureSetup;
+        match step {
+            CaptureSetup::Agent => self.open("claude", window, cx),
+            CaptureSetup::Intro | CaptureSetup::Review => {
+                self.change(window, cx, Onboarding::open_git);
+            }
+        }
+        if step != CaptureSetup::Intro {
             self.confirm(window, cx);
         }
     }
@@ -277,9 +301,11 @@ impl Setup {
         edit: impl FnOnce(&mut Onboarding),
     ) {
         let was_open = self.dialog_is_open();
+        let step = std::mem::discriminant(self.model.flow());
         edit(&mut self.model);
         let is_open = self.dialog_is_open();
-        if is_open && !was_open {
+        if is_open && step != std::mem::discriminant(self.model.flow()) {
+            // Each step has other controls: the focus starts at the dialog.
             window.focus(&self.focus, cx);
         }
         cx.emit(Changed {

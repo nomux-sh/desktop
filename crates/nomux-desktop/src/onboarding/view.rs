@@ -4,16 +4,17 @@
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render,
-    Stateful, StatefulInteractiveElement, Styled, Window, div,
+    AnyElement, Context, Div, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, Render, Stateful, StatefulInteractiveElement, Styled, Window, div,
 };
 use nomux_desktop_model::onboarding::{
     AgentTool, Change, Flow, GIT_EXTENSION_ID, Offer, Review, Subject,
 };
 use nomux_desktop_theme::{ColorToken, LengthToken, TextStyle};
-use nomux_sidebar::{button, rail_width, sidebar_width};
+use nomux_sidebar::{rail_width, sidebar_width};
 
 use super::Setup;
+use crate::modal;
 
 impl Render for Setup {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -29,12 +30,7 @@ impl Render for Setup {
 
 impl Setup {
     pub(super) fn text(&self, style: TextStyle, color: ColorToken) -> Div {
-        let font = self.theme.font(style);
-        div()
-            .font_family(font.family)
-            .font_weight(font.weight)
-            .text_size(self.theme.font_size(style))
-            .text_color(self.theme.color(color))
+        modal::text(&self.theme, style, color)
     }
 
     /// The quiet line, for example "Show Claude Code status", and "Not now".
@@ -85,19 +81,55 @@ impl Setup {
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
             "escape" => self.cancel(window, cx),
-            "enter" => match self.model.flow() {
-                Flow::Intro(_) => self.confirm(window, cx),
-                Flow::Review(_) => self.apply(window, cx),
-                Flow::Failed { .. } => self.cancel(window, cx),
-                Flow::Idle | Flow::Working(_) => {}
-            },
-            _ => return,
+            "enter" => self.press_primary(window, cx),
+            "tab" => {
+                let backwards = event.keystroke.modifiers.shift;
+                modal::move_focus(&self.tab_order(), backwards, window, cx);
+            }
+            "space" => self.press_focused(window, cx),
+            _ => {}
         }
         cx.stop_propagation();
     }
 
+    /// The controls of the step, in the order of the screen.
+    fn tab_order(&self) -> Vec<&FocusHandle> {
+        let controls = &self.controls;
+        match self.model.flow() {
+            Flow::Intro(_) => vec![&controls.secondary, &controls.primary],
+            Flow::Review(Review {
+                change: Change::Permissions(_),
+                ..
+            }) => vec![&controls.check_box, &controls.secondary, &controls.primary],
+            Flow::Review(_) => vec![&controls.secondary, &controls.primary],
+            Flow::Failed { .. } => vec![&controls.primary],
+            Flow::Idle | Flow::Working(_) => Vec::new(),
+        }
+    }
+
+    /// The action of the primary button of the step.
+    fn press_primary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.model.flow() {
+            Flow::Intro(_) => self.confirm(window, cx),
+            Flow::Review(_) => self.apply(window, cx),
+            Flow::Failed { .. } => self.cancel(window, cx),
+            Flow::Idle | Flow::Working(_) => {}
+        }
+    }
+
+    /// Space presses the control that has the focus.
+    fn press_focused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let controls = &self.controls;
+        if controls.check_box.is_focused(window) {
+            self.toggle_also_for_later_projects(window, cx);
+        } else if controls.primary.is_focused(window) {
+            self.press_primary(window, cx);
+        } else if controls.secondary.is_focused(window) {
+            self.cancel(window, cx);
+        }
+    }
+
     fn dialog(&self, flow: &Flow, cx: &mut Context<Self>) -> AnyElement {
-        let theme = &self.theme;
         let subject = match flow {
             Flow::Idle => return div().into_any_element(),
             Flow::Intro(subject) | Flow::Working(subject) | Flow::Failed { subject, .. } => {
@@ -112,34 +144,9 @@ impl Setup {
             Flow::Failed { message, .. } => self.failure(message, cx),
             Flow::Idle => div().into_any_element(),
         };
-        div()
-            .id("onboarding-dialog")
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_start()
-            .justify_center()
-            .pt(theme.length(LengthToken::Space4) * 3.0)
-            .occlude()
+        modal::modal(&self.theme, "onboarding-dialog", &subject.title(), body)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key_down))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.length(LengthToken::Space2))
-                    .w(theme.length(LengthToken::Space4) * 34.0)
-                    .p(theme.metrics().padding)
-                    .rounded(theme.length(LengthToken::RadiusRaised))
-                    .border(theme.length(LengthToken::LineWidth))
-                    .border_color(theme.color(ColorToken::LineDivider))
-                    .bg(theme.color(ColorToken::SurfaceRaised))
-                    .child(
-                        self.text(TextStyle::Title, ColorToken::TextPrimary)
-                            .child(subject.title()),
-                    )
-                    .child(body),
-            )
             .into_any_element()
     }
 
@@ -148,18 +155,19 @@ impl Setup {
             .child(text.into())
     }
 
-    fn actions(&self, buttons: Vec<Stateful<Div>>) -> Div {
-        div()
-            .flex()
-            .justify_end()
-            .gap(self.theme.length(LengthToken::Space2))
-            .children(buttons)
+    fn cancel_button(&self, label: &str, cx: &mut Context<Self>) -> Stateful<Div> {
+        modal::secondary_button(
+            &self.theme,
+            "onboarding-cancel",
+            label,
+            &self.controls.secondary,
+        )
+        .on_click(cx.listener(|onboarding, _, window, cx| onboarding.cancel(window, cx)))
     }
 
-    fn cancel_button(&self, label: &str, cx: &mut Context<Self>) -> Stateful<Div> {
-        button(&self.theme, label)
-            .id("onboarding-cancel")
-            .on_click(cx.listener(|onboarding, _, window, cx| onboarding.cancel(window, cx)))
+    /// The buttons of a step: the primary button, and the one that cancels.
+    fn actions(&self, primary: Stateful<Div>, secondary: Option<Stateful<Div>>) -> Div {
+        modal::button_row(&self.theme, primary, secondary)
     }
 
     /// What the setup does, before it does anything.
@@ -174,14 +182,20 @@ impl Setup {
             .gap(self.theme.length(LengthToken::Space2))
             .children(paragraphs)
             .child(self.paragraph(removal(subject)))
-            .child(self.actions(vec![
-                button(&self.theme, "Continue")
-                    .id("onboarding-continue")
+            .child(
+                self.actions(
+                    modal::primary_button(
+                        &self.theme,
+                        "onboarding-continue",
+                        "Continue",
+                        &self.controls.primary,
+                    )
                     .on_click(cx.listener(|setup, _, window, cx| {
                         setup.confirm(window, cx);
                     })),
-                self.cancel_button("Cancel", cx),
-            ]))
+                    Some(self.cancel_button("Cancel", cx)),
+                ),
+            )
             .into_any_element()
     }
 
@@ -222,14 +236,20 @@ impl Setup {
             .when_some(self.missing_search_path(review.subject), |column, text| {
                 column.child(self.paragraph(text))
             })
-            .child(self.actions(vec![
-                button(theme, "Apply")
-                    .id("onboarding-apply")
+            .child(
+                self.actions(
+                    modal::primary_button(
+                        theme,
+                        "onboarding-apply",
+                        "Apply",
+                        &self.controls.primary,
+                    )
                     .on_click(cx.listener(|setup, _, window, cx| {
                         setup.apply(window, cx);
                     })),
-                self.cancel_button("Cancel", cx),
-            ]))
+                    Some(self.cancel_button("Cancel", cx)),
+                ),
+            )
             .into_any_element()
     }
 
@@ -290,7 +310,20 @@ impl Setup {
             .flex_col()
             .gap(self.theme.length(LengthToken::Space2))
             .child(self.paragraph(message.to_owned()))
-            .child(self.actions(vec![self.cancel_button("Close", cx)]))
+            .child(
+                self.actions(
+                    modal::primary_button(
+                        &self.theme,
+                        "onboarding-close",
+                        "Close",
+                        &self.controls.primary,
+                    )
+                    .on_click(cx.listener(|onboarding, _, window, cx| {
+                        onboarding.cancel(window, cx);
+                    })),
+                    None,
+                ),
+            )
             .into_any_element()
     }
 }

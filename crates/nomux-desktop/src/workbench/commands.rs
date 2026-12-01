@@ -286,7 +286,7 @@ impl Workbench {
         self.refresh(window, cx);
     }
 
-    /// Opens the setup of the worktrees for the picture of the capture mode.
+    /// Opens a setup for the picture of the capture mode.
     pub fn open_setup_for_capture(
         &mut self,
         step: crate::capture::CaptureSetup,
@@ -294,7 +294,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         self.onboarding.update(cx, |setup, cx| {
-            setup.open_git_for_capture(step, window, cx);
+            setup.open_for_capture(step, window, cx);
         });
     }
 
@@ -353,5 +353,14 @@ impl Workbench {
             }
         };
         self.open_context_menu(&target, position, cx);
+    }
+
+    /// Opens the dialog that renames the first session for the picture of
+    /// the capture mode.
+    pub fn open_rename_for_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let first = self.host.shown_sessions().next().map(|s| s.id.clone());
+        if let Some(id) = first {
+            self.ask_new_name(&id, window, cx);
+        }
     }
 }
