@@ -12,6 +12,8 @@
 
 use std::time::{Duration, SystemTime};
 
+use crate::HostFinding;
+
 /// The pauses before the attempts to connect, in order. The last one repeats.
 const RETRY_PAUSES: [Duration; 4] = [
     Duration::from_secs(1),
@@ -42,6 +44,10 @@ pub enum Link {
         /// Why the connection is not made, in English for the user.
         reason: String,
     },
+    /// The host answered the probe and needs a change that only the user
+    /// may start: the programs of nomux are missing or older. Nothing is
+    /// written on the host until the user presses the button.
+    NeedsInstall(HostFinding),
 }
 
 impl Link {

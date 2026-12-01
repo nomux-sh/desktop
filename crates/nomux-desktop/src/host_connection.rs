@@ -15,7 +15,7 @@ use nomux_client::{
     AgentTree, Client, ClientError, ClientKind, HostEvent, NewSession, ProjectWorktrees, Session,
     Workspace,
 };
-use nomux_desktop_model::{Reload, shown_count};
+use nomux_desktop_model::{HostFinding, Reload, shown_count};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 use tokio::time::{interval, sleep_until};
@@ -74,6 +74,9 @@ pub enum HostRequest {
     ReplaceDaemon,
     /// Connect now, without the wait of the retry.
     ConnectNow,
+    /// The user agreed to install or update the nomux programs on the host:
+    /// connect and do it. Only a remote host that asked for it needs this.
+    Install,
     /// Ask the daemon for the number of sessions that run. The reply is
     /// `None` if the daemon does not answer.
     CountSessions(oneshot::Sender<Option<usize>>),
@@ -114,6 +117,9 @@ pub enum HostUpdate {
     /// [`HostRequest::ConnectNow`]. The reason is the text of the client
     /// library.
     Blocked(String),
+    /// The probe of a remote host found that its nomux programs are missing
+    /// or older. The host has no change. [`HostRequest::Install`] makes it.
+    NeedsInstall(HostFinding),
     /// A request failed, in English for the user.
     Failed(String),
 }
@@ -137,10 +143,11 @@ impl HostConnection {
     }
 
     /// Starts the connection thread of a remote host. The thread connects
-    /// through SSH to `destination`, installs the nomux binaries on the host
-    /// if it has none of this version, starts the daemon of the host if it
-    /// does not run, then loads the state of the host. The user agreed to
-    /// the install when the user added the host.
+    /// through SSH to `destination` and probes the host. If it has the nomux
+    /// binaries of this version, the thread starts the daemon of the host if
+    /// it does not run, then loads the state of the host. Otherwise the
+    /// thread writes nothing and sends [`HostUpdate::NeedsInstall`]: the
+    /// install starts with [`HostRequest::Install`].
     ///
     /// # Errors
     ///
@@ -240,7 +247,10 @@ pub(crate) async fn control_request(
             let _ = reply.send(sessions.as_deref().ok().map(shown_count));
             sessions.map(drop)
         }
-        HostRequest::Attach(_) | HostRequest::ReplaceDaemon | HostRequest::ConnectNow => Ok(()),
+        HostRequest::Attach(_)
+        | HostRequest::ReplaceDaemon
+        | HostRequest::ConnectNow
+        | HostRequest::Install => Ok(()),
     }
 }
 
