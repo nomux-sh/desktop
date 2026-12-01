@@ -7,12 +7,14 @@ use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, PromptLevel, Render,
     StatefulInteractiveElement, Styled, Task, Window, div,
 };
-use nomux_desktop_model::Version;
 use nomux_desktop_model::update::{CheckSchedule, Release, confirmation_text, newest};
 use nomux_desktop_theme::{ColorToken, DesktopTheme, LengthToken, TextStyle};
 
+use tokio::sync::oneshot;
+
 use super::source::Source;
 use super::{download, install, releases};
+use crate::host_connection::{HostConnection, HostRequest};
 use crate::settings;
 use crate::workbench::now_ms;
 
@@ -27,7 +29,7 @@ enum Phase {
     Available(Release),
     /// The update runs; the user cannot start another one.
     Working {
-        version: Version,
+        release: Release,
         step: &'static str,
     },
     /// The update stopped. The release stays for a second try.
@@ -40,8 +42,7 @@ pub(crate) struct UpdateNotice {
     source: Option<Source>,
     schedule: CheckSchedule,
     phase: Phase,
-    /// The number of running sessions, for the text before the update.
-    sessions: usize,
+    connection: HostConnection,
     /// The timer of the check. It does not exist when the settings turn the
     /// check off.
     timer: Option<Task<()>>,
@@ -50,7 +51,11 @@ pub(crate) struct UpdateNotice {
 impl UpdateNotice {
     /// The notice. It starts the first check at once, in the background, if
     /// the settings allow it.
-    pub(crate) fn new(theme: DesktopTheme, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(
+        theme: DesktopTheme,
+        connection: HostConnection,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let source = Source::from_environment()
             .map_err(|reason| eprintln!("nomux-desktop: no update check: {reason}"))
             .ok();
@@ -61,7 +66,7 @@ impl UpdateNotice {
             source,
             schedule: CheckSchedule::new(),
             phase: Phase::Idle,
-            sessions: 0,
+            connection,
             timer,
         }
     }
@@ -78,10 +83,6 @@ impl UpdateNotice {
     pub(crate) fn set_theme(&mut self, theme: DesktopTheme, cx: &mut Context<Self>) {
         self.theme = theme;
         cx.notify();
-    }
-
-    pub(crate) fn set_session_count(&mut self, sessions: usize) {
-        self.sessions = sessions;
     }
 
     /// The one timer: checks when a check is due, then sleeps until the next
@@ -176,14 +177,21 @@ impl UpdateNotice {
             cx.open_url(&release.notes_url);
             return;
         }
-        let answer = window.prompt(
-            PromptLevel::Info,
-            &format!("Update to nomux {}?", release.version),
-            Some(&confirmation_text(release.version, self.sessions)),
-            &["Update now", "Later"],
-            cx,
-        );
-        cx.spawn(async move |notice, cx| {
+        let (reply, count) = oneshot::channel();
+        self.connection.send(HostRequest::CountSessions(reply));
+        cx.spawn_in(window, async move |notice, cx| {
+            let sessions = count.await.ok().flatten();
+            let Ok(answer) = notice.update_in(cx, |_, window, cx| {
+                window.prompt(
+                    PromptLevel::Info,
+                    &format!("Update to nomux {}?", release.version),
+                    Some(&confirmation_text(release.version, sessions)),
+                    &["Update now", "Later"],
+                    cx,
+                )
+            }) else {
+                return;
+            };
             if answer.await == Ok(UPDATE_NOW) {
                 let _ = notice.update(cx, |notice, cx| notice.begin(release, cx));
             }
@@ -198,7 +206,8 @@ impl UpdateNotice {
             return;
         };
         let version = release.version;
-        self.set_step(version, "Downloading", cx);
+        let installing = release.clone();
+        self.set_step(release.clone(), "Downloading", cx);
         cx.spawn(async move |notice, cx| {
             let directory =
                 std::env::temp_dir().join(format!("nomux-update-{}", std::process::id()));
@@ -212,8 +221,9 @@ impl UpdateNotice {
                 .await;
             let outcome = match image {
                 Ok(image) => {
-                    let _ =
-                        notice.update(cx, |notice, cx| notice.set_step(version, "Installing", cx));
+                    let _ = notice.update(cx, |notice, cx| {
+                        notice.set_step(installing, "Installing", cx)
+                    });
                     cx.background_executor()
                         .spawn(async move { install::replace_app(&image, version) })
                         .await
@@ -231,8 +241,8 @@ impl UpdateNotice {
         .detach();
     }
 
-    fn set_step(&mut self, version: Version, step: &'static str, cx: &mut Context<Self>) {
-        self.phase = Phase::Working { version, step };
+    fn set_step(&mut self, release: Release, step: &'static str, cx: &mut Context<Self>) {
+        self.phase = Phase::Working { release, step };
         cx.notify();
     }
 
@@ -241,12 +251,7 @@ impl UpdateNotice {
         match outcome {
             Ok(()) => cx.quit(),
             Err(message) => {
-                self.phase = match std::mem::replace(&mut self.phase, Phase::Idle) {
-                    Phase::Available(release) | Phase::Failed { release, .. } => {
-                        Phase::Failed { release, message }
-                    }
-                    other => other,
-                };
+                self.phase = failed(std::mem::replace(&mut self.phase, Phase::Idle), message);
                 cx.notify();
             }
         }
@@ -293,6 +298,16 @@ impl UpdateNotice {
     }
 }
 
+/// The phase after a failed update: the release stays for a second try.
+fn failed(phase: Phase, message: String) -> Phase {
+    match phase {
+        Phase::Available(release)
+        | Phase::Working { release, .. }
+        | Phase::Failed { release, .. } => Phase::Failed { release, message },
+        Phase::Idle => Phase::Idle,
+    }
+}
+
 /// The label of the button: macOS replaces the app, Linux opens the page.
 fn update_label() -> &'static str {
     if cfg!(target_os = "macos") {
@@ -319,13 +334,41 @@ impl Render for UpdateNotice {
                 let text = format!("nomux {} is available.", release.version);
                 self.line(text, Some(&release.clone()), cx)
             }
-            Phase::Working { version, step } => {
-                self.line(format!("{step} nomux {version}..."), None, cx)
+            Phase::Working { release, step } => {
+                self.line(format!("{step} nomux {}...", release.version), None, cx)
             }
             Phase::Failed { release, message } => {
                 let text = format!("The update to {} failed. {message}", release.version);
                 self.line(text, Some(&release.clone()), cx)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn release() -> Release {
+        Release {
+            version: nomux_desktop_model::Version::parse("0.1.3").expect("version"),
+            notes_url: "https://example.org/notes".to_owned(),
+            prerelease: false,
+            assets: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn an_error_while_the_update_works_shows_the_reason_and_keeps_the_release() {
+        let working = Phase::Working {
+            release: release(),
+            step: "Downloading",
+        };
+        let Phase::Failed { release, message } = failed(working, "The checksum differs.".into())
+        else {
+            panic!("the update did not fail");
+        };
+        assert_eq!(release.version.to_string(), "0.1.3");
+        assert_eq!(message, "The checksum differs.");
     }
 }

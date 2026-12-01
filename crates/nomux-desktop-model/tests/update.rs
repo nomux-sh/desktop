@@ -126,10 +126,14 @@ fn the_image_has_the_name_that_the_packaging_writes() {
 
 #[test]
 fn the_text_before_the_update_says_that_the_sessions_keep_running() {
-    assert_eq!(session_effect(7), "All 7 sessions keep running.");
-    assert_eq!(session_effect(1), "Your session keeps running.");
-    assert_eq!(session_effect(0), "No session is running.");
-    let text = confirmation_text(version("0.1.1"), 2);
+    assert_eq!(session_effect(Some(7)), "All 7 sessions keep running.");
+    assert_eq!(session_effect(Some(1)), "Your session keeps running.");
+    assert_eq!(session_effect(Some(0)), "No session is running.");
+    assert_eq!(
+        session_effect(None),
+        "The number of sessions is not known. Your sessions keep running."
+    );
+    let text = confirmation_text(version("0.1.1"), Some(2));
     assert!(text.contains("nomux 0.1.1"));
     assert!(text.ends_with("All 2 sessions keep running."));
 }
