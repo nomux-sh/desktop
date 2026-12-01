@@ -26,6 +26,8 @@
 //!   the frame.
 //! - `--capture-rename`: with `--capture`, opens the dialog that renames the
 //!   first session in the frame.
+//! - `--capture-add-host`: with `--capture`, opens the dialog that adds a
+//!   host in the frame.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -56,6 +58,8 @@ struct Options {
     #[cfg(feature = "frame-capture")]
     capture_rename: bool,
     #[cfg(feature = "frame-capture")]
+    capture_add_host: bool,
+    #[cfg(feature = "frame-capture")]
     capture_update_failure: bool,
 }
 
@@ -80,6 +84,8 @@ fn parse_options() -> Result<Options, String> {
         capture_setup: None,
         #[cfg(feature = "frame-capture")]
         capture_rename: false,
+        #[cfg(feature = "frame-capture")]
+        capture_add_host: false,
         #[cfg(feature = "frame-capture")]
         capture_update_failure: false,
     };
@@ -138,6 +144,8 @@ fn parse_options() -> Result<Options, String> {
             }
             #[cfg(feature = "frame-capture")]
             "--capture-rename" => options.capture_rename = true,
+            #[cfg(feature = "frame-capture")]
+            "--capture-add-host" => options.capture_add_host = true,
             #[cfg(feature = "frame-capture")]
             "--capture-update-failure" => options.capture_update_failure = true,
             #[cfg(feature = "frame-capture")]
@@ -244,6 +252,11 @@ fn main() -> ExitCode {
                                 if options.capture_rename {
                                     let _ = handle.update(cx, |workbench, window, cx| {
                                         workbench.open_rename_for_capture(window, cx);
+                                    });
+                                }
+                                if options.capture_add_host {
+                                    let _ = handle.update(cx, |workbench, window, cx| {
+                                        workbench.open_add_host_for_capture(window, cx);
                                     });
                                 }
                                 if let Some(menu) = options.capture_menu {
