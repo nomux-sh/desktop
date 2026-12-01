@@ -30,6 +30,21 @@ pub struct GitProject {
     pub name: String,
     /// The absolute path of its folder.
     pub folder: String,
+    /// The absolute paths of its linked worktrees. A linked worktree can be
+    /// outside the folder of the Project.
+    pub worktrees: Vec<String>,
+}
+
+impl GitProject {
+    /// The folder of the Project, then the folders of its linked worktrees.
+    fn folders(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.folder).chain(&self.worktrees)
+    }
+}
+
+/// `true` if `path` is one of `granted` or is below one of them.
+fn is_covered<'a>(mut granted: impl Iterator<Item = &'a String>, path: &str) -> bool {
+    granted.any(|folder| Path::new(path).starts_with(folder))
 }
 
 /// The extension on the host.
@@ -119,8 +134,8 @@ impl GitFacts {
     }
 
     /// The Projects whose worktrees the daemon cannot list: each one if the
-    /// host has no worktree source, else each one outside the granted
-    /// folders.
+    /// host has no worktree source, else each one with the folder of the
+    /// Project or of a worktree outside the granted folders.
     #[must_use]
     pub fn without_worktrees(&self) -> Vec<&GitProject> {
         let granted = self
@@ -132,9 +147,9 @@ impl GitFacts {
             .iter()
             .filter(|project| {
                 granted.is_none_or(|folders| {
-                    !folders
-                        .iter()
-                        .any(|folder| Path::new(&project.folder).starts_with(folder))
+                    project
+                        .folders()
+                        .any(|path| !is_covered(folders.iter(), path))
                 })
             })
             .collect()
@@ -169,10 +184,10 @@ impl GitFacts {
                 is_new: false,
             })
             .collect();
-        for project in projects {
-            if !folders.iter().any(|folder| folder.path == project.folder) {
+        for path in projects.iter().flat_map(|project| project.folders()) {
+            if !is_covered(folders.iter().map(|folder| &folder.path), path) {
                 folders.push(FolderGrant {
-                    path: project.folder.clone(),
+                    path: path.clone(),
                     is_new: true,
                 });
             }

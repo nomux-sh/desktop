@@ -76,7 +76,7 @@ impl Setup {
         check_box(
             &self.theme,
             "onboarding-also-later",
-            "Also for Projects that I add later",
+            "Also for Projects that I add later, and their worktrees",
             plan.also_for_later_projects,
             &self.controls.check_box,
         )

@@ -9,6 +9,7 @@ fn project(name: &str) -> GitProject {
     GitProject {
         name: name.to_owned(),
         folder: format!("/home/user/{name}"),
+        worktrees: Vec::new(),
     }
 }
 
@@ -137,6 +138,43 @@ fn the_plan_lists_each_folder_and_keeps_the_old_grants() {
     );
     assert_eq!(plan.process, ["git"]);
     assert!(!plan.network && plan.scopes.is_empty());
+}
+
+fn with_worktrees(name: &str, worktrees: &[&str]) -> GitProject {
+    GitProject {
+        worktrees: worktrees.iter().map(|path| (*path).to_owned()).collect(),
+        ..project(name)
+    }
+}
+
+#[test]
+fn a_worktree_outside_the_granted_folders_is_offered_and_listed_as_new() {
+    let acme = with_worktrees("acme", &["/home/user/acme/inside", "/home/user/acme-fix"]);
+    let facts = GitFacts {
+        installed: installed("0.2.0", &["/home/user/acme"]),
+        repositories: vec![acme.clone()],
+    };
+    assert_eq!(facts.without_worktrees(), [&acme], "the sibling is outside");
+
+    let plan = facts.plan(&package(), &[&acme], false).expect("a plan");
+    assert_eq!(
+        plan.granted_folders(),
+        ["/home/user/acme", "/home/user/acme-fix"],
+        "the folder inside the Project is covered and not listed"
+    );
+    assert_eq!(
+        plan.folders
+            .iter()
+            .map(|folder| folder.is_new)
+            .collect::<Vec<_>>(),
+        [false, true]
+    );
+
+    let covered = GitFacts {
+        installed: installed("0.2.0", &["/home/user/acme", "/home/user/acme-fix"]),
+        repositories: vec![acme],
+    };
+    assert!(covered.without_worktrees().is_empty());
 }
 
 #[test]

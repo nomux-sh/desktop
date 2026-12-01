@@ -6,7 +6,7 @@
 //! installation in one step. The installation grants the folders and the
 //! permissions that the plan lists, and no more.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use nomux_client::{Client, ClientError, Extension, ExtensionPermissions, NodeKind};
 use nomux_desktop_model::onboarding::{
@@ -66,6 +66,7 @@ pub(super) async fn facts(
                 Some(GitProject {
                     name: node.name.clone(),
                     folder: directory.to_string_lossy().into_owned(),
+                    worktrees: linked_worktrees(directory),
                 })
             }
             _ => None,
@@ -124,4 +125,28 @@ async fn make_install(request: GitRequest) -> Result<Install, ClientError> {
         .plan(&package, &projects, request.also_for_later_projects)
         .map_err(ClientError::Failed)?;
     Ok(Install { plan, directory })
+}
+
+/// The folders of the linked worktrees of the repository in `directory`.
+/// Git keeps a `gitdir` file for each one in `.git/worktrees/<name>`; it
+/// holds the path of the `.git` file of the worktree. A worktree whose
+/// folder is gone is not listed.
+fn linked_worktrees(directory: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(directory.join(".git/worktrees")) else {
+        return Vec::new();
+    };
+    let mut folders: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| std::fs::read_to_string(entry.path().join("gitdir")).ok())
+        .filter_map(|text| {
+            let git_file = Path::new(text.trim());
+            git_file
+                .parent()
+                .filter(|folder| folder.is_dir())
+                .map(Path::to_path_buf)
+        })
+        .map(|folder| folder.to_string_lossy().into_owned())
+        .collect();
+    folders.sort();
+    folders
 }
