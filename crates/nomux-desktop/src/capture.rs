@@ -6,9 +6,11 @@
 //! GPUI renders a window to an image only with its `test-support` feature,
 //! thus a release package never has this mode.
 //!
-//! The option `--capture-menu session|tab|project` opens the context menu of
-//! the first row, the active tab or the first Project tile before the frame,
-//! because a screenshot of the screen is not possible without a permission.
+//! The option `--capture-menu session|tab|project|worktree` opens the context
+//! menu of the first row, the active tab, the first Project tile or the first
+//! worktree row before the frame, because a screenshot of the screen is not
+//! possible without a permission. The option `--capture-close-worktrees`
+//! closes each worktree before the frame.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -26,6 +28,8 @@ pub enum CaptureMenu {
     Tab,
     /// The menu of the tile of the shown Project.
     Project,
+    /// The menu of the first worktree row.
+    Worktree,
 }
 
 impl CaptureMenu {
@@ -36,6 +40,7 @@ impl CaptureMenu {
             "session" => Some(Self::Session),
             "tab" => Some(Self::Tab),
             "project" => Some(Self::Project),
+            "worktree" => Some(Self::Worktree),
             _ => None,
         }
     }

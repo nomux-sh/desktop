@@ -14,8 +14,10 @@
 //! - `--capture <file>`: only in a build with the feature `frame-capture`.
 //!   Writes the first frame with the text of a session to a PNG file and
 //!   ends. `capture.rs` describes it.
-//! - `--capture-menu session|tab|project`: with `--capture`, shows a context
-//!   menu in the frame.
+//! - `--capture-menu session|tab|project|worktree`: with `--capture`, shows a
+//!   context menu in the frame.
+//! - `--capture-close-worktrees`: with `--capture`, closes each worktree in
+//!   the frame.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -35,6 +37,8 @@ struct Options {
     capture: Option<PathBuf>,
     #[cfg(feature = "frame-capture")]
     capture_menu: Option<nomux_desktop::capture::CaptureMenu>,
+    #[cfg(feature = "frame-capture")]
+    capture_close_worktrees: bool,
 }
 
 fn parse_options() -> Result<Options, String> {
@@ -48,6 +52,8 @@ fn parse_options() -> Result<Options, String> {
         capture: None,
         #[cfg(feature = "frame-capture")]
         capture_menu: None,
+        #[cfg(feature = "frame-capture")]
+        capture_close_worktrees: false,
     };
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
@@ -87,9 +93,11 @@ fn parse_options() -> Result<Options, String> {
                         .next()
                         .as_deref()
                         .and_then(nomux_desktop::capture::CaptureMenu::parse)
-                        .ok_or("--capture-menu needs `session`, `tab` or `project`")?,
+                        .ok_or("--capture-menu needs `session`, `tab`, `project` or `worktree`")?,
                 );
             }
+            #[cfg(feature = "frame-capture")]
+            "--capture-close-worktrees" => options.capture_close_worktrees = true,
             other => return Err(format!("unknown argument `{other}`")),
         }
     }
@@ -166,6 +174,11 @@ fn main() -> ExitCode {
                                     .flatten()
                             },
                             move |cx| {
+                                if options.capture_close_worktrees {
+                                    let _ = handle.update(cx, |workbench, window, cx| {
+                                        workbench.close_worktrees_for_capture(window, cx);
+                                    });
+                                }
                                 if let Some(menu) = options.capture_menu {
                                     let _ = handle.update(cx, |workbench, _, cx| {
                                         workbench.open_menu_for_capture(menu, cx);

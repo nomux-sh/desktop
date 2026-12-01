@@ -258,6 +258,34 @@ const KILL_ANSWER: usize = 1;
 
 #[cfg(feature = "frame-capture")]
 impl Workbench {
+    fn first_worktree_path(&self) -> Option<String> {
+        let id = self.selection.project().and_then(ProjectView::project_id)?;
+        self.host
+            .worktrees_of(id)
+            .first()
+            .map(|worktree| worktree.path.clone())
+    }
+
+    /// Closes each worktree of the shown Project for the picture of the
+    /// capture mode.
+    pub fn close_worktrees_for_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.selection.project().and_then(ProjectView::project_id) else {
+            return;
+        };
+        let paths: Vec<String> = self
+            .host
+            .worktrees_of(id)
+            .iter()
+            .map(|worktree| worktree.path.clone())
+            .collect();
+        for path in paths {
+            if self.selection.is_worktree_open(&path) {
+                self.selection.toggle_worktree(&path);
+            }
+        }
+        self.refresh(window, cx);
+    }
+
     /// Opens a context menu for the picture of the capture mode.
     pub fn open_menu_for_capture(
         &mut self,
@@ -289,6 +317,15 @@ impl Workbench {
                 (
                     MenuTarget::Tab { id, tab_count },
                     point(rail + row * 11.0, bar / 2.0),
+                )
+            }
+            CaptureMenu::Worktree => {
+                let Some(path) = self.first_worktree_path() else {
+                    return;
+                };
+                (
+                    MenuTarget::Worktree { path },
+                    point(rail + row * 3.0, bar + row),
                 )
             }
             CaptureMenu::Project => {
