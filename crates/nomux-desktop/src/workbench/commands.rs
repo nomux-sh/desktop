@@ -286,6 +286,13 @@ impl Workbench {
         self.refresh(window, cx);
     }
 
+    /// Shows the notice of a failed update for the picture of the capture
+    /// mode.
+    pub fn show_update_failure_for_capture(&mut self, cx: &mut Context<Self>) {
+        self.update_notice
+            .update(cx, |notice, cx| notice.show_failure_for_capture(cx));
+    }
+
     /// Opens a setup for the picture of the capture mode.
     pub fn open_setup_for_capture(
         &mut self,

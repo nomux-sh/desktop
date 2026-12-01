@@ -15,7 +15,8 @@
 //! The option `--capture-setup intro|review|agent` opens the setup of the
 //! worktrees to its introduction, or to its review of the permissions, or the
 //! setup of the agent status to its review, before the frame. The option
-//! `--capture-rename` opens the dialog that renames the first session.
+//! `--capture-rename` opens the dialog that renames the first session. The
+//! option `--capture-update-failure` shows the notice of a failed update.
 //!
 //! The option `--capture-settings` opens the settings window before the
 //! frame, and the frame is the one of the settings window.

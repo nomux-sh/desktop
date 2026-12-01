@@ -55,6 +55,8 @@ struct Options {
     capture_setup: Option<nomux_desktop::capture::CaptureSetup>,
     #[cfg(feature = "frame-capture")]
     capture_rename: bool,
+    #[cfg(feature = "frame-capture")]
+    capture_update_failure: bool,
 }
 
 fn parse_options() -> Result<Options, String> {
@@ -78,6 +80,8 @@ fn parse_options() -> Result<Options, String> {
         capture_setup: None,
         #[cfg(feature = "frame-capture")]
         capture_rename: false,
+        #[cfg(feature = "frame-capture")]
+        capture_update_failure: false,
     };
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
@@ -134,6 +138,8 @@ fn parse_options() -> Result<Options, String> {
             }
             #[cfg(feature = "frame-capture")]
             "--capture-rename" => options.capture_rename = true,
+            #[cfg(feature = "frame-capture")]
+            "--capture-update-failure" => options.capture_update_failure = true,
             #[cfg(feature = "frame-capture")]
             "--capture-setup" => {
                 options.capture_setup = Some(
@@ -228,6 +234,11 @@ fn main() -> ExitCode {
                                 if let Some(step) = options.capture_setup {
                                     let _ = handle.update(cx, |workbench, window, cx| {
                                         workbench.open_setup_for_capture(step, window, cx);
+                                    });
+                                }
+                                if options.capture_update_failure {
+                                    let _ = handle.update(cx, |workbench, _, cx| {
+                                        workbench.show_update_failure_for_capture(cx);
                                     });
                                 }
                                 if options.capture_rename {

@@ -257,6 +257,24 @@ impl UpdateNotice {
         }
     }
 
+    /// A failed update with the longest reason that the app makes, for the
+    /// picture of the capture mode.
+    #[cfg(feature = "frame-capture")]
+    pub(crate) fn show_failure_for_capture(&mut self, cx: &mut Context<Self>) {
+        self.phase = Phase::Failed {
+            release: Release {
+                version: nomux_desktop_model::Version::parse("9.9.9").expect("version"),
+                notes_url: String::new(),
+                prerelease: false,
+                assets: Vec::new(),
+            },
+            message: "The checksum of nomux-9.9.9-macos-arm64.dmg does not match SHA256SUMS. \
+                      The file was deleted. The app was not changed."
+                .to_owned(),
+        };
+        cx.notify();
+    }
+
     fn line(&self, text: String, release: Option<&Release>, cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
         let meta = theme.font(TextStyle::Meta);
