@@ -1,15 +1,15 @@
-//! The connection of the client to the daemon of the local host: the
-//! control connection, the events, the retries with a backoff, and the test
-//! of the connection after a wake of the system.
+//! The connection of the client to the daemon of one host, the local host or
+//! a remote host: the control connection, the events, the retries with a
+//! backoff, and the test of the connection after a wake of the system.
 //!
-//! The connection thread owns one [`DaemonLink`]. It tells the UI when the
-//! link drops ([`HostUpdate::ConnectionLost`]) and when it is up again
-//! ([`HostUpdate::Connected`]).
+//! The connection thread of a host owns one [`DaemonLink`]. It tells the UI
+//! when the link drops ([`HostUpdate::ConnectionLost`]) and when it is up
+//! again ([`HostUpdate::Connected`]).
 
 use std::mem;
 use std::time::SystemTime;
 
-use nomux_client::{Client, ClientError, Host};
+use nomux_client::{BinarySource, Client, ClientError, Host};
 use nomux_desktop_model::connection::{RetryBackoff, slept};
 use nomux_desktop_model::{DaemonSupport, Reload, daemon_support};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -17,7 +17,8 @@ use tokio::time::Instant;
 
 use crate::attach;
 use crate::host_connection::{
-    HostRequest, HostUpdate, KIND, control_request, failure_text, load, requires_connection,
+    HostRequest, HostUpdate, KIND, can_succeed_later, control_request, failure_text, load,
+    requires_connection,
 };
 
 /// The loss of the event connection of one generation of the link. An old
@@ -37,11 +38,68 @@ enum State {
     Outdated,
     /// No connection: the link tries again at `retry_at`.
     Down,
+    /// No connection, and a new attempt gives the same result: the link
+    /// waits for the user.
+    Blocked,
 }
 
-/// The link of the client to the daemon of the local host.
+/// The host that a link serves.
+#[derive(Debug, Clone)]
+pub(crate) enum LinkTarget {
+    /// The computer of the user.
+    Local,
+    /// A host that the link reaches through SSH: the destination as the user
+    /// typed it.
+    Ssh(String),
+}
+
+/// How the link gets its [`Host`].
+enum Place {
+    Local(Host),
+    /// The SSH connection is made, and the binaries are installed, by the
+    /// first attempt that succeeds.
+    Ssh {
+        destination: String,
+        host: Option<Host>,
+    },
+}
+
+impl Place {
+    /// The host, connecting to it through SSH if the link has not yet.
+    async fn host(&mut self) -> Result<Host, ClientError> {
+        match self {
+            Self::Local(host) => Ok(host.clone()),
+            Self::Ssh { destination, host } => {
+                if let Some(host) = host {
+                    return Ok(host.clone());
+                }
+                let (connected, _) =
+                    Host::connect_ssh(destination, &BinarySource::from_environment(), &|_| {})
+                        .await?;
+                *host = Some(connected.clone());
+                Ok(connected)
+            }
+        }
+    }
+
+    /// The host if the link has it already.
+    fn known_host(&self) -> Option<Host> {
+        match self {
+            Self::Local(host) => Some(host.clone()),
+            Self::Ssh { host, .. } => host.clone(),
+        }
+    }
+
+    /// `true` for a host that can need the user to change something that a
+    /// new attempt does not change.
+    fn is_remote(&self) -> bool {
+        matches!(self, Self::Ssh { .. })
+    }
+}
+
+/// The link of the client to the daemon of a host.
 pub(crate) struct DaemonLink {
-    host: Host,
+    place: Place,
     updates: UnboundedSender<HostUpdate>,
     losses: UnboundedSender<Loss>,
     generation: u64,
@@ -53,13 +111,24 @@ pub(crate) struct DaemonLink {
 
 impl DaemonLink {
     /// A link that is down: it connects at once.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the local host has no home directory.
     pub(crate) fn new(
-        host: Host,
+        target: LinkTarget,
         updates: UnboundedSender<HostUpdate>,
-    ) -> (Self, UnboundedReceiver<Loss>) {
+    ) -> Result<(Self, UnboundedReceiver<Loss>), ClientError> {
+        let place = match target {
+            LinkTarget::Local => Place::Local(Host::local()?),
+            LinkTarget::Ssh(destination) => Place::Ssh {
+                destination,
+                host: None,
+            },
+        };
         let (losses, received) = unbounded_channel();
         let link = Self {
-            host,
+            place,
             updates,
             losses,
             generation: 0,
@@ -68,7 +137,7 @@ impl DaemonLink {
             retry_at: Instant::now(),
             last_check: SystemTime::now(),
         };
-        (link, received)
+        Ok((link, received))
     }
 
     /// The instant of the next attempt to connect, while the link is down.
@@ -90,19 +159,22 @@ impl DaemonLink {
     pub(crate) async fn handle(&mut self, request: HostRequest) {
         let result = match request {
             HostRequest::ConnectNow => {
+                if matches!(self.state, State::Blocked) {
+                    self.state = State::Down;
+                }
                 self.retry_at = Instant::now();
                 Ok(())
             }
             HostRequest::Attach(request) => {
-                if self.is_up() {
-                    tokio::spawn(attach::run(self.host.clone(), request));
+                if let Some(host) = self.place.known_host().filter(|_| self.is_up()) {
+                    tokio::spawn(attach::run(host, request));
                 }
                 Ok(())
             }
             HostRequest::ReplaceDaemon => self.replace_daemon().await,
             request => match &mut self.state {
                 State::Up(control) => control_request(control, request, &self.updates).await,
-                State::Outdated | State::Down => Ok(()),
+                State::Outdated | State::Down | State::Blocked => Ok(()),
             },
         };
         if let Err(error) = result {
@@ -113,7 +185,11 @@ impl DaemonLink {
     /// Connects, as the first attempt or as a retry.
     pub(crate) async fn try_connect(&mut self) {
         if let Err(error) = self.connect().await {
-            self.lose(failure_text(&error));
+            if self.place.is_remote() && !can_succeed_later(&error) {
+                self.block(failure_text(&error));
+            } else {
+                self.lose(failure_text(&error));
+            }
         }
     }
 
@@ -140,7 +216,7 @@ impl DaemonLink {
         }
         let probe = match &mut self.state {
             State::Up(control) => control.host_info().await.err(),
-            State::Outdated | State::Down => None,
+            State::Outdated | State::Down | State::Blocked => None,
         };
         if let Some(error) = probe {
             self.lose(failure_text(&error));
@@ -164,10 +240,18 @@ impl DaemonLink {
         let _ = self.updates.send(HostUpdate::ConnectionLost(reason));
     }
 
+    /// Stops the attempts: the user must change something first, then ask
+    /// for a new attempt.
+    fn block(&mut self, reason: String) {
+        self.state = State::Blocked;
+        let _ = self.updates.send(HostUpdate::Blocked(reason));
+    }
+
     /// Connects to the daemon, starts it if none runs, and loads the state
     /// of the host. A daemon that is too old leaves the link outdated.
     async fn connect(&mut self) -> Result<(), ClientError> {
-        let mut control = self.host.client(KIND).await?;
+        let host = self.place.host().await?;
+        let mut control = host.client(KIND).await?;
         if let DaemonSupport::Outdated { running } =
             daemon_support(&control.host_info().await?.daemon_version)
         {
@@ -177,7 +261,7 @@ impl DaemonLink {
             return Ok(());
         }
         load(&mut control, Reload::ALL, &self.updates).await?;
-        let events = self.host.client(KIND).await?;
+        let events = host.client(KIND).await?;
         self.generation += 1;
         tokio::spawn(forward_events(
             events,
@@ -197,7 +281,9 @@ impl DaemonLink {
     async fn replace_daemon(&mut self) -> Result<(), ClientError> {
         let stopped = match mem::replace(&mut self.state, State::Down) {
             State::Up(client) => client,
-            State::Outdated | State::Down => self.host.client(KIND).await?,
+            State::Outdated | State::Down | State::Blocked => {
+                self.place.host().await?.client(KIND).await?
+            }
         };
         stopped.stop_daemon().await?;
         self.retry_at = Instant::now();

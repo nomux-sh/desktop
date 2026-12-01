@@ -16,8 +16,8 @@ use gpui::{
     App, Context, ElementId, InteractiveElement, IntoElement, MouseButton, ParentElement, Render,
     StatefulInteractiveElement, Styled, Window, div,
 };
-use nomux_desktop_model::TabItem;
 use nomux_desktop_model::menu::MenuTarget;
+use nomux_desktop_model::{SessionRef, TabItem};
 use nomux_desktop_theme::{ColorToken, DesktopTheme, LengthToken, TextStyle};
 use nomux_sidebar::{ContextHandler, Mark, mark};
 
@@ -29,7 +29,7 @@ pub(crate) fn tab_bar_height(theme: &DesktopTheme) -> Pixels {
 }
 
 /// What a click on a Tab does.
-pub(crate) type TabHandler = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+pub(crate) type TabHandler = Rc<dyn Fn(&SessionRef, &mut Window, &mut App)>;
 
 /// The view of the tab bar. It renders again only when its Tabs or the
 /// theme change, or when the clock of the working glyph asks.
@@ -88,16 +88,16 @@ impl TabBarView {
         } else {
             ColorToken::TextSecondary
         };
-        let id = item.session_id.clone();
+        let id = item.session.clone();
         let on_activate = self.on_activate.clone();
-        let close_id = item.session_id.clone();
+        let close_id = item.session.clone();
         let on_close = self.on_close.clone();
         let context_target = MenuTarget::Tab {
-            id: item.session_id.clone(),
+            session: item.session.clone(),
             tab_count: self.items.len(),
         };
         let on_context = self.on_context.clone();
-        let group = format!("tab-{}", item.session_id);
+        let group = format!("tab-{}", item.session.to_text());
         div()
             .id(ElementId::Name(group.clone().into()))
             .group(group.clone())
@@ -162,11 +162,13 @@ impl TabBarView {
     /// takes no click.
     fn close_button(&self, item: &TabItem, group: String) -> impl IntoElement {
         let theme = &self.theme;
-        let id = item.session_id.clone();
+        let id = item.session.clone();
         let on_close = self.on_close.clone();
         let hover = theme.color(ColorToken::FillHover);
         div()
-            .id(ElementId::Name(format!("close-{}", item.session_id).into()))
+            .id(ElementId::Name(
+                format!("close-{}", item.session.to_text()).into(),
+            ))
             .absolute()
             .inset_0()
             .flex()

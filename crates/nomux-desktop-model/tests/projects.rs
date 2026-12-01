@@ -8,7 +8,7 @@ use nomux_desktop_model::project_name;
 
 #[test]
 fn a_folder_that_is_a_project_is_found_and_another_folder_is_not() {
-    let host = sample::host(vec![], vec![]);
+    let host = sample::host_state(vec![], vec![]);
     assert_eq!(
         host.project_with_directory(Path::new("/home/user/acme-web")),
         Some("web")
@@ -26,7 +26,7 @@ fn a_folder_that_is_a_project_is_found_and_another_folder_is_not() {
 
 #[test]
 fn the_directory_of_a_project_is_known_and_a_group_has_none() {
-    let host = sample::host(vec![], vec![]);
+    let host = sample::host_state(vec![], vec![]);
     assert_eq!(
         host.project_directory("web"),
         Some(Path::new("/home/user/acme-web"))

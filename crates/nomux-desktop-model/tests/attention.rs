@@ -9,18 +9,18 @@ use nomux_desktop_model::GlyphState::{
 };
 use nomux_desktop_model::attention::{Attention, attention, attention_order, next_needing_you};
 use nomux_desktop_model::sidebar::sidebar;
-use nomux_desktop_model::{Selection, Tabs};
+use nomux_desktop_model::{Selection, SessionRef, Tabs};
 
 fn item(session_id: &str, state: GlyphState, since_ms: u64) -> Attention {
     Attention {
-        session_id: session_id.to_owned(),
+        session: SessionRef::local(session_id),
         state,
         since_ms,
     }
 }
 
 fn ids(list: &[Attention]) -> Vec<&str> {
-    list.iter().map(|item| item.session_id.as_str()).collect()
+    list.iter().map(|item| item.session.id.as_str()).collect()
 }
 
 #[test]
@@ -103,7 +103,9 @@ fn the_jump_goes_to_the_next_session_that_needs_you_and_wraps_around() {
         (Some("unknown"), Some("a")),
     ];
     for (current, expected) in cases {
-        assert_eq!(next_needing_you(&list, current), expected, "{current:?}");
+        let current = current.map(SessionRef::local);
+        let next = next_needing_you(&list, current.as_ref()).map(|session| session.id.as_str());
+        assert_eq!(next, expected, "{current:?}");
     }
 }
 
@@ -111,7 +113,7 @@ fn the_jump_goes_to_the_next_session_that_needs_you_and_wraps_around() {
 fn the_jump_has_no_target_when_no_session_needs_you() {
     let list = attention_order(vec![item("done", DoneUnseen, 1), item("w", Working, 2)]);
     assert_eq!(next_needing_you(&list, None), None);
-    assert_eq!(next_needing_you(&[], Some("a")), None);
+    assert_eq!(next_needing_you(&[], Some(&SessionRef::local("a"))), None);
 }
 
 #[test]

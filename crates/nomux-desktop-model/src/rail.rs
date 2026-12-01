@@ -1,10 +1,13 @@
 //! The content of the project rail: one tile for each Project and each
 //! Group, in the sequence of the user. An open Group holds its children.
+//! When the user added a remote host, the tiles of each host come below a
+//! label with the name of the host.
 
 use nomux_client::NodeKind;
 
+use crate::connection::Link;
 use crate::glyph_state::GlyphState;
-use crate::host_state::HostState;
+use crate::hosts::{HostEntry, HostId, Hosts};
 use crate::rail_labels::project_labels;
 use crate::selection::{ProjectView, Selection};
 
@@ -35,6 +38,7 @@ impl RailTile {
                 *state == Some(GlyphState::Working)
             }
             TileKind::OpenGroup { children, .. } => children.iter().any(Self::animates),
+            TileKind::Host { .. } => false,
         }
     }
 }
@@ -42,10 +46,12 @@ impl RailTile {
 /// What a click on a tile does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TileTarget {
-    /// Shows a Project, or the sessions without one.
-    Project(ProjectView),
-    /// Opens or closes the Group with this node identifier.
-    Group(String),
+    /// Shows a Project of a host, or the sessions of the host without one.
+    Project(HostId, ProjectView),
+    /// Opens or closes the Group of a host with this node identifier.
+    Group(HostId, String),
+    /// Shows a remote host.
+    Host(HostId),
 }
 
 /// The face of a tile.
@@ -76,6 +82,13 @@ pub enum TileKind {
         /// The tiles of the children.
         children: Vec<RailTile>,
     },
+    /// The label of a remote host: the tiles of its Projects follow.
+    Host {
+        /// The name of the host.
+        name: String,
+        /// `true` if the connection to the daemon of the host is up.
+        online: bool,
+    },
 }
 
 /// The label of the tile of the sessions without a Project.
@@ -84,10 +97,34 @@ pub const UNASSIGNED_LABEL: &str = "~";
 /// The tiles of the top level. The tile of the sessions without a Project
 /// is last, and only if such sessions exist.
 #[must_use]
-pub fn rail(host: &HostState, selection: &Selection) -> Vec<RailTile> {
+pub fn rail(hosts: &Hosts, selection: &Selection) -> Vec<RailTile> {
+    if !hosts.has_remote() {
+        return host_tiles(hosts.local(), selection);
+    }
+    hosts
+        .iter()
+        .flat_map(|entry| {
+            let label = RailTile {
+                target: TileTarget::Host(entry.id.clone()),
+                name: entry.id.name().to_owned(),
+                selected: selection.host() == &entry.id && selection.project().is_none(),
+                kind: TileKind::Host {
+                    name: entry.id.name().to_owned(),
+                    online: entry.link == Link::Up,
+                },
+            };
+            std::iter::once(label).chain(host_tiles(entry, selection))
+        })
+        .collect()
+}
+
+/// The tiles of the Projects of one host. The tile of the sessions without
+/// a Project is last, and only if such sessions exist.
+fn host_tiles(entry: &HostEntry, selection: &Selection) -> Vec<RailTile> {
+    let host = &entry.state;
     let labels = project_labels(&host.workspace().tree);
     let builder = RailBuilder {
-        host,
+        entry,
         selection,
         labels: &labels,
     };
@@ -95,27 +132,27 @@ pub fn rail(host: &HostState, selection: &Selection) -> Vec<RailTile> {
     if host.has_unassigned_sessions() {
         let view = ProjectView::Unassigned;
         tiles.push(RailTile {
-            selected: selection.project() == Some(&view),
+            selected: selection.is_project_selected(&entry.id, &view),
             name: crate::sidebar::UNASSIGNED_TITLE.to_owned(),
             kind: TileKind::Project {
                 label: UNASSIGNED_LABEL.to_owned(),
                 state: builder.project_state(&view),
             },
-            target: TileTarget::Project(view),
+            target: TileTarget::Project(entry.id.clone(), view),
         });
     }
     tiles
 }
 
 struct RailBuilder<'a> {
-    host: &'a HostState,
+    entry: &'a HostEntry,
     selection: &'a Selection,
     labels: &'a std::collections::HashMap<String, String>,
 }
 
 impl RailBuilder<'_> {
     fn tiles(&self, parent: Option<&str>) -> Vec<RailTile> {
-        let tree = &self.host.workspace().tree;
+        let tree = &self.entry.state.workspace().tree;
         tree.children(parent)
             .iter()
             .filter_map(|id| tree.get(id))
@@ -123,13 +160,13 @@ impl RailBuilder<'_> {
                 NodeKind::Project { .. } => {
                     let view = ProjectView::Project(node.id.clone());
                     RailTile {
-                        selected: self.selection.project() == Some(&view),
+                        selected: self.selection.is_project_selected(&self.entry.id, &view),
                         name: node.name.clone(),
                         kind: TileKind::Project {
                             label: self.labels.get(&node.id).cloned().unwrap_or_default(),
                             state: self.project_state(&view),
                         },
-                        target: TileTarget::Project(view),
+                        target: TileTarget::Project(self.entry.id.clone(), view),
                     }
                 }
                 NodeKind::Group => self.group_tile(&node.id, &node.name),
@@ -138,8 +175,8 @@ impl RailBuilder<'_> {
     }
 
     fn group_tile(&self, id: &str, name: &str) -> RailTile {
-        let target = TileTarget::Group(id.to_owned());
-        if self.selection.is_open(id) {
+        let target = TileTarget::Group(self.entry.id.clone(), id.to_owned());
+        if self.selection.is_open(&self.entry.id, id) {
             return RailTile {
                 target,
                 name: name.to_owned(),
@@ -156,7 +193,7 @@ impl RailBuilder<'_> {
                 },
             };
         }
-        let tree = &self.host.workspace().tree;
+        let tree = &self.entry.state.workspace().tree;
         let grid = tree
             .children(Some(id))
             .iter()
@@ -165,11 +202,12 @@ impl RailBuilder<'_> {
             .map(|child| !child.is_group())
             .collect();
         let projects = self.projects_below(id);
-        let selected = self
-            .selection
-            .project()
-            .and_then(ProjectView::project_id)
-            .is_some_and(|selected| projects.iter().any(|project| project == selected));
+        let selected = self.selection.host() == &self.entry.id
+            && self
+                .selection
+                .project()
+                .and_then(ProjectView::project_id)
+                .is_some_and(|selected| projects.iter().any(|project| project == selected));
         let state = GlyphState::most_urgent(
             projects
                 .iter()
@@ -189,7 +227,7 @@ impl RailBuilder<'_> {
 
     /// The node identifiers of the Projects in the Group and in its Groups.
     fn projects_below(&self, group_id: &str) -> Vec<String> {
-        let tree = &self.host.workspace().tree;
+        let tree = &self.entry.state.workspace().tree;
         let mut projects = Vec::new();
         let mut stack = vec![group_id.to_owned()];
         while let Some(id) = stack.pop() {
@@ -205,10 +243,10 @@ impl RailBuilder<'_> {
     }
 
     fn project_state(&self, view: &ProjectView) -> Option<GlyphState> {
+        let host = &self.entry.state;
         GlyphState::most_urgent(
-            self.host
-                .sessions_of(view)
-                .map(|session| GlyphState::of_session(session, self.host.run(&session.id))),
+            host.sessions_of(view)
+                .map(|session| GlyphState::of_session(session, host.run(&session.id))),
         )
     }
 }

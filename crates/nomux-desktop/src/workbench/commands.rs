@@ -9,9 +9,10 @@ use std::rc::Rc;
 use gpui::{AnyElement, AppContext, Context, Focusable, Pixels, Point, PromptLevel, Window, point};
 use nomux_desktop_model::menu::{self, MenuCommand, MenuTarget};
 use nomux_desktop_model::rail::TileTarget;
-use nomux_desktop_model::{ProjectView, project_name, sidebar};
+use nomux_desktop_model::{HostId, ProjectRef, ProjectView, SessionRef, project_name, sidebar};
 
 use super::{OpenMenu, Workbench};
+use crate::add_host_dialog::AddHostDialog;
 use crate::host_connection::HostRequest;
 use crate::rename_dialog::{CancelHandler, RenameDialog, SubmitHandler};
 
@@ -57,35 +58,41 @@ impl Workbench {
     ) {
         self.context_menu = None;
         match command {
-            MenuCommand::OpenInTab(id) => self.open_in_tab(&id, window, cx),
-            MenuCommand::RenameSession(id) => self.ask_new_name(&id, window, cx),
-            MenuCommand::CloseTab(id) => {
-                self.tabs.tabs_mut().close(&id);
+            MenuCommand::OpenInTab(session) => self.open_in_tab(&session, window, cx),
+            MenuCommand::RenameSession(session) => self.ask_new_name(&session, window, cx),
+            MenuCommand::CloseTab(session) => {
+                self.tabs.tabs_mut().close(&session);
                 self.follow_active_tab(window, cx);
             }
-            MenuCommand::CloseOtherTabs(id) => {
-                self.tabs.tabs_mut().close_others(&id);
+            MenuCommand::CloseOtherTabs(session) => {
+                self.tabs.tabs_mut().close_others(&session);
                 self.follow_active_tab(window, cx);
             }
-            MenuCommand::KillSession(id) => self.confirm_kill(id, window, cx),
-            MenuCommand::NewSessionInProject(id) => {
-                self.click_tile(&TileTarget::Project(ProjectView::Project(id)), window, cx);
+            MenuCommand::KillSession(session) => self.confirm_kill(session, window, cx),
+            MenuCommand::NewSessionInProject(project) => {
+                let target = TileTarget::Project(project.host, ProjectView::Project(project.id));
+                self.click_tile(&target, window, cx);
                 self.new_session();
             }
-            MenuCommand::NewSessionInWorktree(path) => {
-                self.connection.send(HostRequest::CreateSession {
-                    directory: Some(PathBuf::from(path)),
-                });
+            MenuCommand::NewSessionInWorktree { host, path } => {
+                self.connections.send(
+                    &host,
+                    HostRequest::CreateSession {
+                        directory: Some(PathBuf::from(path)),
+                    },
+                );
             }
-            MenuCommand::RemoveProject(id) => {
-                self.connection.send(HostRequest::RemoveProject { id });
+            MenuCommand::RemoveProject(ProjectRef { host, id }) => {
+                self.connections
+                    .send(&host, HostRequest::RemoveProject { id });
             }
+            MenuCommand::RemoveHost(host) => self.confirm_remove_host(host, window, cx),
         }
         cx.notify();
     }
 
-    fn open_in_tab(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.tabs.tabs_mut().open(id);
+    fn open_in_tab(&mut self, session: &SessionRef, window: &mut Window, cx: &mut Context<Self>) {
+        self.tabs.tabs_mut().open(session);
         self.follow_active_tab(window, cx);
         if let Some(terminal) = self.tabs.active_terminal() {
             window.focus(&terminal.focus_handle(cx), cx);
@@ -117,16 +124,25 @@ impl Workbench {
     }
 
     fn add_folder(&mut self, directory: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        // The dialog shows the folders of this computer.
+        let host = HostId::Local;
         let known = self
-            .host
-            .project_with_directory(&directory)
+            .hosts
+            .state(&host)
+            .and_then(|state| state.project_with_directory(&directory))
             .map(str::to_owned);
         match known {
-            Some(id) => self.click_tile(&TileTarget::Project(ProjectView::Project(id)), window, cx),
-            None => self.connection.send(HostRequest::AddProject {
-                name: project_name(&directory),
-                directory,
-            }),
+            Some(id) => {
+                let target = TileTarget::Project(host, ProjectView::Project(id));
+                self.click_tile(&target, window, cx);
+            }
+            None => self.connections.send(
+                &host,
+                HostRequest::AddProject {
+                    name: project_name(&directory),
+                    directory,
+                },
+            ),
         }
     }
 
@@ -137,7 +153,7 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let entries = menu::project_entries(&self.host);
+        let entries = menu::project_entries(&self.hosts);
         if entries.is_empty() {
             return self.choose_project_folder(window, cx);
         }
@@ -154,8 +170,13 @@ impl Workbench {
 
     /// Asks "Kill session ...?" in a dialog of the system. Only the answer
     /// "Kill session" ends the session.
-    fn confirm_kill(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(name) = sidebar::session_label(&self.host, &id, self.home.as_deref()) else {
+    fn confirm_kill(&mut self, session: SessionRef, window: &mut Window, cx: &mut Context<Self>) {
+        let home = self.home.as_deref().filter(|_| session.host.is_local());
+        let Some(name) = self
+            .hosts
+            .state(&session.host)
+            .and_then(|state| sidebar::session_label(state, &session.id, home))
+        else {
             return;
         };
         let answer = window.prompt(
@@ -168,35 +189,115 @@ impl Workbench {
         cx.spawn_in(window, async move |workbench, cx| {
             if answer.await == Ok(KILL_ANSWER) {
                 let _ = workbench.update_in(cx, |workbench, window, cx| {
-                    workbench.kill_session(id, window, cx);
+                    workbench.kill_session(session, window, cx);
                 });
             }
         })
         .detach();
     }
 
-    fn kill_session(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.tabs.tabs_mut().close(&id);
+    fn kill_session(&mut self, session: SessionRef, window: &mut Window, cx: &mut Context<Self>) {
+        self.tabs.tabs_mut().close(&session);
         self.follow_active_tab(window, cx);
-        self.connection.send(HostRequest::KillSession { id });
+        self.connections
+            .send(&session.host, HostRequest::KillSession { id: session.id });
+    }
+
+    /// Asks "Remove the host ...?" in a dialog of the system. Only the
+    /// answer "Remove host" removes it. No session ends.
+    fn confirm_remove_host(&mut self, host: HostId, window: &mut Window, cx: &mut Context<Self>) {
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &menu::remove_host_question(host.name()),
+            Some(menu::REMOVE_HOST_DETAIL),
+            &["Cancel", "Remove host"],
+            cx,
+        );
+        cx.spawn_in(window, async move |workbench, cx| {
+            if answer.await == Ok(KILL_ANSWER) {
+                let _ = workbench.update_in(cx, |workbench, window, cx| {
+                    workbench.remove_host(&host, window, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Shows the dialog that asks for the SSH destination of a new host.
+    pub(super) fn open_add_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let workbench = cx.entity().downgrade();
+        let on_submit: SubmitHandler = {
+            let workbench = workbench.clone();
+            Rc::new(move |destination, window, cx| {
+                let workbench = workbench.clone();
+                window.defer(cx, move |window, cx| {
+                    let _ = workbench.update(cx, |workbench, cx| {
+                        workbench.finish_add_host(destination, window, cx);
+                    });
+                });
+            })
+        };
+        let on_cancel: CancelHandler = Rc::new(move |window, cx| {
+            let workbench = workbench.clone();
+            window.defer(cx, move |window, cx| {
+                let _ = workbench.update(cx, |workbench, cx| workbench.close_add_host(window, cx));
+            });
+        });
+        let theme = self.theme;
+        let dialog = cx.new(|cx| AddHostDialog::new(theme, (on_submit, on_cancel), cx));
+        window.focus(&dialog.focus_handle(cx), cx);
+        self.add_host = Some(dialog);
+        cx.notify();
+    }
+
+    /// The user agreed: adds the host and shows it.
+    fn finish_add_host(
+        &mut self,
+        destination: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(host) = destination.as_deref().and_then(HostId::remote) else {
+            return;
+        };
+        self.close_add_host(window, cx);
+        if self.start_remote(host.clone(), window, cx) {
+            self.save_hosts(cx);
+        }
+        self.selection.select_host(host, &self.hosts);
+        self.refresh(window, cx);
+    }
+
+    fn close_add_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.add_host = None;
+        match self.tabs.active_terminal() {
+            Some(terminal) => window.focus(&terminal.focus_handle(cx), cx),
+            None => window.focus(&self.focus, cx),
+        }
+        cx.notify();
     }
 
     /// Shows the dialog that asks for the new name of a session.
-    fn ask_new_name(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(session) = self.host.session(id) else {
+    fn ask_new_name(
+        &mut self,
+        reference: &SessionRef,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.hosts.session(reference) else {
             return;
         };
         let current = session.name.clone().unwrap_or_default();
         let workbench = cx.entity().downgrade();
         let on_submit: SubmitHandler = {
             let workbench = workbench.clone();
-            let id = id.to_owned();
+            let reference = reference.clone();
             Rc::new(move |name, window, cx| {
                 let workbench = workbench.clone();
-                let id = id.clone();
+                let reference = reference.clone();
                 window.defer(cx, move |window, cx| {
                     let _ = workbench.update(cx, |workbench, cx| {
-                        workbench.finish_rename(id, name, window, cx);
+                        workbench.finish_rename(reference, name, window, cx);
                     });
                 });
             })
@@ -216,14 +317,19 @@ impl Workbench {
 
     fn finish_rename(
         &mut self,
-        id: String,
+        session: SessionRef,
         name: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.close_rename(window, cx);
-        self.connection
-            .send(HostRequest::RenameSession { id, name });
+        self.connections.send(
+            &session.host,
+            HostRequest::RenameSession {
+                id: session.id,
+                name,
+            },
+        );
     }
 
     /// Closes the dialog and gives the focus back to the terminal.
@@ -260,7 +366,8 @@ const KILL_ANSWER: usize = 1;
 impl Workbench {
     fn first_worktree_path(&self) -> Option<String> {
         let id = self.selection.project().and_then(ProjectView::project_id)?;
-        self.host
+        self.hosts
+            .state(self.selection.host())?
             .worktrees_of(id)
             .first()
             .map(|worktree| worktree.path.clone())
@@ -272,15 +379,18 @@ impl Workbench {
         let Some(id) = self.selection.project().and_then(ProjectView::project_id) else {
             return;
         };
-        let paths: Vec<String> = self
-            .host
+        let host = self.selection.host().clone();
+        let Some(state) = self.hosts.state(&host) else {
+            return;
+        };
+        let paths: Vec<String> = state
             .worktrees_of(id)
             .iter()
             .map(|worktree| worktree.path.clone())
             .collect();
         for path in paths {
-            if self.selection.is_worktree_open(&path) {
-                self.selection.toggle_worktree(&path);
+            if self.selection.is_worktree_open(&host, &path) {
+                self.selection.toggle_worktree(&host, &path);
             }
         }
         self.refresh(window, cx);
@@ -316,25 +426,26 @@ impl Workbench {
         let rail = nomux_sidebar::rail_width(&self.theme);
         let bar = crate::tab_bar::tab_bar_height(&self.theme);
         let row = self.theme.metrics().row_height;
-        let active = self.tabs.tabs().active().map(str::to_owned);
+        let active = self.tabs.tabs().active().cloned();
         let (target, position) = match which {
             CaptureMenu::Session => {
-                let Some(id) = self.selection.session().map(str::to_owned) else {
+                let Some(id) = self.selection.session() else {
                     return;
                 };
-                let has_tab = self.tabs.tabs().sessions().contains(&id);
+                let session = SessionRef::on(self.selection.host().clone(), id);
+                let has_tab = self.tabs.tabs().sessions().contains(&session);
                 (
-                    MenuTarget::Session { id, has_tab },
+                    MenuTarget::Session { session, has_tab },
                     point(rail + row * 3.0, bar + row),
                 )
             }
             CaptureMenu::Tab => {
-                let Some(id) = active else {
+                let Some(session) = active else {
                     return;
                 };
                 let tab_count = self.tabs.tabs().sessions().len();
                 (
-                    MenuTarget::Tab { id, tab_count },
+                    MenuTarget::Tab { session, tab_count },
                     point(rail + row * 11.0, bar / 2.0),
                 )
             }
@@ -343,7 +454,10 @@ impl Workbench {
                     return;
                 };
                 (
-                    MenuTarget::Worktree { path },
+                    MenuTarget::Worktree {
+                        host: self.selection.host().clone(),
+                        path,
+                    },
                     point(rail + row * 3.0, bar + row),
                 )
             }
@@ -356,7 +470,13 @@ impl Workbench {
                 else {
                     return;
                 };
-                (MenuTarget::Project { id }, point(rail, bar))
+                (
+                    MenuTarget::Project(ProjectRef {
+                        host: self.selection.host().clone(),
+                        id,
+                    }),
+                    point(rail, bar),
+                )
             }
         };
         self.open_context_menu(&target, position, cx);
@@ -365,9 +485,15 @@ impl Workbench {
     /// Opens the dialog that renames the first session for the picture of
     /// the capture mode.
     pub fn open_rename_for_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let first = self.host.shown_sessions().next().map(|s| s.id.clone());
-        if let Some(id) = first {
-            self.ask_new_name(&id, window, cx);
+        let first = self
+            .hosts
+            .local()
+            .state
+            .shown_sessions()
+            .next()
+            .map(|s| SessionRef::local(&s.id));
+        if let Some(session) = first {
+            self.ask_new_name(&session, window, cx);
         }
     }
 }

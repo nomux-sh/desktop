@@ -4,7 +4,7 @@ mod sample;
 
 use nomux_client::{AgentState, SessionState, Sourced, StatusSource};
 use nomux_desktop_model::sidebar::{SessionKind, sidebar};
-use nomux_desktop_model::{GlyphState, ProjectView, Selection, Tabs};
+use nomux_desktop_model::{GlyphState, HostId, Hosts, ProjectView, Selection, SessionRef, Tabs};
 
 const NOW_MS: u64 = 1_000_000 + 5 * 60_000;
 
@@ -100,7 +100,7 @@ fn an_agent_row_and_a_dormant_shell_row() {
         vec![agent],
     );
     let mut selection = Selection::default();
-    selection.select_project(ProjectView::Project("web".to_owned()), &host);
+    selection.select_project(HostId::Local, ProjectView::Project("web".to_owned()), &host);
     let content =
         sidebar(&host, &selection, &Tabs::default(), NOW_MS, None).expect("a selected Project");
     let agent_row = &content.rows[0];
@@ -133,10 +133,13 @@ fn a_removed_session_gives_the_selection_to_the_first_row() {
     let mut selection = Selection::default();
     selection.reconcile(&host);
     selection.select_session("b");
-    host.set_sessions(vec![
-        sample::session("a", directory, "bash", SessionState::Running),
-        sample::session("b", directory, "bash", SessionState::Ended),
-    ]);
+    host.get_mut(&HostId::Local)
+        .expect("the local host")
+        .state
+        .set_sessions(vec![
+            sample::session("a", directory, "bash", SessionState::Running),
+            sample::session("b", directory, "bash", SessionState::Ended),
+        ]);
     selection.reconcile(&host);
     assert_eq!(selection.session(), Some("a"));
 }
@@ -159,7 +162,7 @@ fn sessions_outside_each_project_have_their_own_view() {
 }
 
 /// The names that the rows show, in the sequence of the rows.
-fn row_names(host: &nomux_desktop_model::HostState, home: Option<&std::path::Path>) -> Vec<String> {
+fn row_names(host: &Hosts, home: Option<&std::path::Path>) -> Vec<String> {
     let mut selection = Selection::default();
     selection.reconcile(host);
     sidebar(host, &selection, &Tabs::default(), NOW_MS, home)
@@ -272,7 +275,7 @@ fn a_row_with_an_open_tab_has_the_mark() {
     let mut selection = Selection::default();
     selection.reconcile(&host);
     let mut tabs = Tabs::default();
-    tabs.open("b");
+    tabs.open(&SessionRef::local("b"));
     let content = sidebar(&host, &selection, &tabs, NOW_MS, None).expect("a selected Project");
     let marks: Vec<(&str, bool)> = content
         .rows

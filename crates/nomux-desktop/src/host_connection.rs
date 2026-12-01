@@ -1,4 +1,6 @@
-//! The connection to the daemon of the local host, on a thread of its own.
+//! The connection to the daemon of one host, on a thread of its own. Each
+//! host has its own thread: a host that does not answer delays no other
+//! host.
 //!
 //! The thread runs a single-threaded tokio runtime: `nomux-client` is
 //! async. The UI thread sends [`HostRequest`] values and gets
@@ -10,8 +12,8 @@ use std::thread;
 use std::time::Duration;
 
 use nomux_client::{
-    AgentTree, Client, ClientError, ClientKind, Host, HostEvent, NewSession, ProjectWorktrees,
-    Session, Workspace,
+    AgentTree, Client, ClientError, ClientKind, HostEvent, NewSession, ProjectWorktrees, Session,
+    Workspace,
 };
 use nomux_desktop_model::{Reload, shown_count};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -19,7 +21,7 @@ use tokio::sync::oneshot;
 use tokio::time::{interval, sleep_until};
 
 use crate::attach::AttachRequest;
-use crate::host_link::DaemonLink;
+use crate::host_link::{DaemonLink, LinkTarget};
 
 /// The interval of the check of the clock, which finds a wake of the system.
 const WAKE_CHECK_INTERVAL: Duration = Duration::from_secs(1);
@@ -106,6 +108,12 @@ pub enum HostUpdate {
     ConnectionLost(String),
     /// The connection to the daemon is up again, with the state loaded.
     Connected,
+    /// The connection cannot be made, and the same attempt gives the same
+    /// result: an unknown host key, a refused key, an SSH configuration that
+    /// nomux does not support. The client tries again only after
+    /// [`HostRequest::ConnectNow`]. The reason is the text of the client
+    /// library.
+    Blocked(String),
     /// A request failed, in English for the user.
     Failed(String),
 }
@@ -117,18 +125,41 @@ pub struct HostConnection {
 }
 
 impl HostConnection {
-    /// Starts the connection thread. It connects to the daemon of this user
-    /// and starts the daemon if it does not run, then loads the state of the
-    /// host.
+    /// Starts the connection thread of the local host. It connects to the
+    /// daemon of this user and starts the daemon if it does not run, then
+    /// loads the state of the host.
     ///
     /// # Errors
     ///
     /// Returns an error if the thread cannot start.
     pub fn start() -> std::io::Result<(Self, UnboundedReceiver<HostUpdate>)> {
+        Self::start_thread(LinkTarget::Local, "nomux-client")
+    }
+
+    /// Starts the connection thread of a remote host. The thread connects
+    /// through SSH to `destination`, installs the nomux binaries on the host
+    /// if it has none of this version, starts the daemon of the host if it
+    /// does not run, then loads the state of the host. The user agreed to
+    /// the install when the user added the host.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the thread cannot start.
+    pub fn start_remote(
+        destination: &str,
+    ) -> std::io::Result<(Self, UnboundedReceiver<HostUpdate>)> {
+        let name = format!("nomux-client {destination}");
+        Self::start_thread(LinkTarget::Ssh(destination.to_owned()), &name)
+    }
+
+    fn start_thread(
+        target: LinkTarget,
+        name: &str,
+    ) -> std::io::Result<(Self, UnboundedReceiver<HostUpdate>)> {
         let (requests, request_receiver) = unbounded_channel();
         let (update_sender, updates) = unbounded_channel();
         thread::Builder::new()
-            .name("nomux-client".to_owned())
+            .name(name.to_owned())
             .spawn(move || {
                 let runtime = match tokio::runtime::Builder::new_current_thread()
                     .enable_all()
@@ -140,7 +171,7 @@ impl HostConnection {
                         return;
                     }
                 };
-                runtime.block_on(serve(request_receiver, update_sender));
+                runtime.block_on(serve(target, request_receiver, update_sender));
             })?;
         Ok((Self { requests }, updates))
     }
@@ -152,15 +183,18 @@ impl HostConnection {
     }
 }
 
-async fn serve(mut requests: UnboundedReceiver<HostRequest>, updates: UnboundedSender<HostUpdate>) {
-    let host = match Host::local() {
-        Ok(host) => host,
+async fn serve(
+    target: LinkTarget,
+    mut requests: UnboundedReceiver<HostRequest>,
+    updates: UnboundedSender<HostUpdate>,
+) {
+    let (mut link, mut losses) = match DaemonLink::new(target, updates.clone()) {
+        Ok(link) => link,
         Err(error) => {
             let _ = updates.send(HostUpdate::Failed(failure_text(&error)));
             return;
         }
     };
-    let (mut link, mut losses) = DaemonLink::new(host, updates);
     let mut wake_checks = interval(WAKE_CHECK_INTERVAL);
     loop {
         tokio::select! {
@@ -217,6 +251,14 @@ pub(crate) fn requires_connection(error: &ClientError) -> bool {
         error,
         ClientError::Connection(_) | ClientError::DaemonNotRunning
     )
+}
+
+/// `true` if a new attempt to connect can have another result: the network
+/// or the daemon failed. A refused key, an unknown host key and an SSH
+/// configuration that nomux does not support do not change by themselves.
+pub(crate) fn can_succeed_later(error: &ClientError) -> bool {
+    requires_connection(error)
+        || matches!(error, ClientError::DaemonStart(_) | ClientError::Timeout(_))
 }
 
 /// The text of a failure for the user. A daemon of an other version gets the

@@ -77,7 +77,9 @@ impl Workbench {
 
     /// Reads the settings file again and gives each part its new value.
     fn apply_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.notifier.set_settings(settings::notifications());
+        for notifier in self.notifiers.values_mut() {
+            notifier.set_settings(settings::notifications());
+        }
         let check = settings::updates().check;
         self.update_notice
             .update(cx, |notice, cx| notice.set_automatic_check(check, cx));

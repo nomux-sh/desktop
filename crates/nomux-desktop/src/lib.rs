@@ -9,15 +9,18 @@
 //! - [`open_window`]: opens the window, as the binary does.
 
 mod about;
+mod add_host_dialog;
 mod app_menu;
 mod attach;
 #[cfg(feature = "frame-capture")]
 pub mod capture;
 mod card;
 mod check_box;
+mod connections;
 pub mod fonts;
 mod host_connection;
 mod host_link;
+mod host_list;
 pub mod measure;
 mod modal;
 mod onboarding;
@@ -25,6 +28,7 @@ pub mod reduced_motion;
 mod rename_dialog;
 mod settings;
 mod settings_window;
+mod state_file;
 mod tab_bar;
 mod tab_state;
 mod terminal_tab;
@@ -68,6 +72,8 @@ actions!(
         OpenDocumentation,
         /// Asks for a folder and adds it as a Project.
         AddProject,
+        /// Asks for the SSH destination of a remote host and adds the host.
+        AddHost,
         /// Lists the Projects and starts a session in the one that the user
         /// chooses.
         NewSessionInProject,
@@ -122,6 +128,7 @@ struct TabKeys {
     new: &'static str,
     close: &'static str,
     add_project: &'static str,
+    add_host: &'static str,
     toggle_sidebar: &'static str,
     quit: &'static str,
     next: &'static str,
@@ -139,6 +146,7 @@ const MACOS_TAB_KEYS: TabKeys = TabKeys {
     new: "cmd-t",
     close: "cmd-w",
     add_project: "cmd-o",
+    add_host: "cmd-shift-o",
     toggle_sidebar: "cmd-b",
     quit: "cmd-q",
     next: "cmd-shift-]",
@@ -156,6 +164,7 @@ const LINUX_TAB_KEYS: TabKeys = TabKeys {
     new: "ctrl-shift-t",
     close: "ctrl-shift-w",
     add_project: "ctrl-shift-o",
+    add_host: "ctrl-alt-o",
     toggle_sidebar: "ctrl-shift-b",
     quit: "ctrl-shift-q",
     next: "ctrl-pagedown",
@@ -202,6 +211,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(keys.new, NewSession, context),
         KeyBinding::new(keys.close, CloseTab, context),
         KeyBinding::new(keys.add_project, AddProject, context),
+        KeyBinding::new(keys.add_host, AddHost, context),
         KeyBinding::new(keys.toggle_sidebar, ToggleSidebar, context),
         KeyBinding::new(keys.next, NextTab, context),
         KeyBinding::new(keys.previous, PreviousTab, context),

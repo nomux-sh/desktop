@@ -3,8 +3,12 @@
 //! - [`HostState`]: the copy of the client of what the daemon of a host
 //!   has: the workspace tree, the sessions and the Agent runs. It applies the
 //!   events of the host and says what to load again ([`Reload`]).
-//! - [`Selection`]: what the user selected: a Project (or the sessions
-//!   without a Project), a session, and the open Groups of the rail.
+//! - [`Hosts`]: the local host and the remote hosts, each with its
+//!   [`HostState`] and its link. [`HostId`], [`SessionRef`] and
+//!   [`ProjectRef`] name a host and what is on it.
+//! - [`Selection`]: what the user selected: a host, a Project (or the
+//!   sessions without a Project), a session, and the open Groups of the
+//!   rail.
 //! - [`rail`] and [`sidebar`]: the content of the project rail and of the
 //!   sidebar, as plain data for a view.
 //! - [`tree`]: which worktree holds a session.
@@ -35,6 +39,7 @@ pub mod connection;
 mod daemon_support;
 mod glyph_state;
 mod host_state;
+mod hosts;
 mod line_editor;
 pub mod menu;
 pub mod motion;
@@ -54,6 +59,7 @@ pub use age::format_age;
 pub use daemon_support::{DaemonSupport, MINIMUM_DAEMON_VERSION, daemon_support};
 pub use glyph_state::GlyphState;
 pub use host_state::{HostState, Reload, project_name, shown_count};
+pub use hosts::{HostEntry, HostId, Hosts, ProjectRef, SessionRef};
 pub use line_editor::LineEditor;
 pub use selection::{ProjectView, Selection};
 pub use tabs::{TabItem, Tabs};

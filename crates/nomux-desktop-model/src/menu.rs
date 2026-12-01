@@ -2,57 +2,66 @@
 //! Projects, as plain data for a view. Each choice names what the window
 //! does; the window does it.
 
-use crate::host_state::HostState;
+use crate::hosts::{HostId, Hosts, ProjectRef, SessionRef};
 
 /// What a context menu belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuTarget {
     /// A Session row of the sidebar.
     Session {
-        /// The session identifier.
-        id: String,
+        /// The session.
+        session: SessionRef,
         /// `true` if the session has an open tab.
         has_tab: bool,
     },
     /// A tab of the tab bar.
     Tab {
-        /// The session identifier of the tab.
-        id: String,
+        /// The session of the tab.
+        session: SessionRef,
         /// The number of open tabs.
         tab_count: usize,
     },
     /// A worktree row of the sidebar.
     Worktree {
+        /// The host of the worktree.
+        host: HostId,
         /// The path of the worktree.
         path: String,
     },
     /// The tile of a Project in the rail.
-    Project {
-        /// The node identifier of the Project.
-        id: String,
-    },
+    Project(ProjectRef),
+    /// The label of a remote host in the rail.
+    Host(HostId),
 }
 
 /// What a choice of a menu does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuCommand {
     /// Opens the session in a tab.
-    OpenInTab(String),
+    OpenInTab(SessionRef),
     /// Asks for a new name of the session.
-    RenameSession(String),
+    RenameSession(SessionRef),
     /// Closes the tab of the session. The session continues.
-    CloseTab(String),
+    CloseTab(SessionRef),
     /// Closes each tab except the tab of the session.
-    CloseOtherTabs(String),
+    CloseOtherTabs(SessionRef),
     /// Asks, then ends the session.
-    KillSession(String),
+    KillSession(SessionRef),
     /// Starts a session in the directory of a worktree.
-    NewSessionInWorktree(String),
-    /// Starts a session in the directory of the Project (node identifier).
-    NewSessionInProject(String),
+    NewSessionInWorktree {
+        /// The host of the worktree.
+        host: HostId,
+        /// The path of the worktree on the host.
+        path: String,
+    },
+    /// Starts a session in the directory of the Project.
+    NewSessionInProject(ProjectRef),
     /// Removes the Project from the workspace tree. No file and no session
     /// changes.
-    RemoveProject(String),
+    RemoveProject(ProjectRef),
+    /// Asks, then removes the remote host from the client. No session ends:
+    /// the daemon of the host keeps them.
+    RemoveHost(HostId),
 }
 
 /// One choice of a menu.
@@ -88,61 +97,86 @@ impl MenuEntry {
 #[must_use]
 pub fn entries(target: &MenuTarget) -> Vec<MenuEntry> {
     match target {
-        MenuTarget::Session { id, has_tab } => {
+        MenuTarget::Session { session, has_tab } => {
             let mut entries = vec![
-                MenuEntry::new("Open in tab", MenuCommand::OpenInTab(id.clone())),
-                MenuEntry::new("Rename...", MenuCommand::RenameSession(id.clone())),
+                MenuEntry::new("Open in tab", MenuCommand::OpenInTab(session.clone())),
+                MenuEntry::new("Rename...", MenuCommand::RenameSession(session.clone())),
             ];
             if *has_tab {
                 entries.push(MenuEntry::new(
                     "Close tab",
-                    MenuCommand::CloseTab(id.clone()),
+                    MenuCommand::CloseTab(session.clone()),
                 ));
             }
             entries.push(MenuEntry::destructive(
                 "Kill session...",
-                MenuCommand::KillSession(id.clone()),
+                MenuCommand::KillSession(session.clone()),
             ));
             entries
         }
-        MenuTarget::Tab { id, tab_count } => {
-            let mut entries = vec![MenuEntry::new("Close", MenuCommand::CloseTab(id.clone()))];
+        MenuTarget::Tab { session, tab_count } => {
+            let mut entries = vec![MenuEntry::new(
+                "Close",
+                MenuCommand::CloseTab(session.clone()),
+            )];
             if *tab_count > 1 {
                 entries.push(MenuEntry::new(
                     "Close others",
-                    MenuCommand::CloseOtherTabs(id.clone()),
+                    MenuCommand::CloseOtherTabs(session.clone()),
                 ));
             }
             entries
         }
-        MenuTarget::Worktree { path } => vec![MenuEntry::new(
+        MenuTarget::Worktree { host, path } => vec![MenuEntry::new(
             "New session",
-            MenuCommand::NewSessionInWorktree(path.clone()),
+            MenuCommand::NewSessionInWorktree {
+                host: host.clone(),
+                path: path.clone(),
+            },
         )],
-        MenuTarget::Project { id } => vec![
-            MenuEntry::new("New session", MenuCommand::NewSessionInProject(id.clone())),
+        MenuTarget::Project(project) => vec![
+            MenuEntry::new(
+                "New session",
+                MenuCommand::NewSessionInProject(project.clone()),
+            ),
             MenuEntry::new(
                 "Remove from sidebar",
-                MenuCommand::RemoveProject(id.clone()),
+                MenuCommand::RemoveProject(project.clone()),
             ),
         ],
+        MenuTarget::Host(host) => vec![MenuEntry::destructive(
+            "Remove host...",
+            MenuCommand::RemoveHost(host.clone()),
+        )],
     }
 }
 
-/// One choice for each Project of the workspace tree, in the sequence of
-/// the tree: the list of "New Session in Project...".
+/// One choice for each Project of the workspace tree of each host, in the
+/// sequence of the trees: the list of "New Session in Project...". The
+/// choice of a remote Project names its host.
 #[must_use]
-pub fn project_entries(host: &HostState) -> Vec<MenuEntry> {
-    host.workspace()
-        .tree
-        .nodes()
-        .into_iter()
-        .filter(|node| !node.is_group())
-        .map(|node| {
-            MenuEntry::new(
-                &node.name,
-                MenuCommand::NewSessionInProject(node.id.clone()),
-            )
+pub fn project_entries(hosts: &Hosts) -> Vec<MenuEntry> {
+    hosts
+        .iter()
+        .flat_map(|entry| {
+            entry
+                .state
+                .workspace()
+                .tree
+                .nodes()
+                .into_iter()
+                .filter(|node| !node.is_group())
+                .map(|node| {
+                    let label = match &entry.id {
+                        HostId::Local => node.name.clone(),
+                        HostId::Remote(destination) => format!("{} · {destination}", node.name),
+                    };
+                    let project = ProjectRef {
+                        host: entry.id.clone(),
+                        id: node.id.clone(),
+                    };
+                    MenuEntry::new(&label, MenuCommand::NewSessionInProject(project))
+                })
         })
         .collect()
 }
@@ -155,3 +189,30 @@ pub fn kill_question(name: &str) -> String {
 
 /// What the answer to [`kill_question`] explains.
 pub const KILL_DETAIL: &str = "Its program ends. This cannot be undone.";
+
+/// The question before a remote host is removed.
+#[must_use]
+pub fn remove_host_question(destination: &str) -> String {
+    format!("Remove the host \"{destination}\"?")
+}
+
+/// What the answer to [`remove_host_question`] explains.
+pub const REMOVE_HOST_DETAIL: &str = "The sessions of the host keep running. nomux only forgets \
+     the host. Add it again to work with its sessions.";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_host_menu_removes_the_host_and_asks_first() {
+        let host = HostId::remote("ada@vps").unwrap();
+
+        let entries = entries(&MenuTarget::Host(host.clone()));
+
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].command, MenuCommand::RemoveHost(host));
+        assert!(entries[0].destructive);
+        assert!(remove_host_question("ada@vps").contains("ada@vps"));
+    }
+}

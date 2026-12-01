@@ -11,10 +11,11 @@ use std::path::{Path, PathBuf};
 
 use gpui::{App, AppContext, Context, Entity, Focusable, Window};
 use nomux_desktop_model::connection::Link;
-use nomux_desktop_model::{HostState, Tabs};
+use nomux_desktop_model::{HostId, Hosts, SessionRef, Tabs};
 use nomux_desktop_theme::DesktopTheme;
 use nomux_sidebar::ContextHandler;
 
+use crate::connections::Connections;
 use crate::host_connection::HostConnection;
 use crate::measure::Measurement;
 use crate::tab_bar::{TabBarView, TabHandler};
@@ -28,18 +29,16 @@ pub(crate) struct TerminalTabs {
     restored: Option<Tabs>,
     /// The tabs at the last save of the state file.
     saved: Tabs,
-    terminals: HashMap<String, Entity<TerminalTab>>,
+    terminals: HashMap<SessionRef, Entity<TerminalTab>>,
     bar: Entity<TabBarView>,
     state_path: Option<PathBuf>,
-    connection: HostConnection,
     measurement: Option<Measurement>,
     /// The session that had the focus after the last sync.
-    focused: Option<String>,
+    focused: Option<SessionRef>,
 }
 
 impl TerminalTabs {
     pub(crate) fn new(
-        connection: HostConnection,
         theme: DesktopTheme,
         measurement: Option<Measurement>,
         handlers: (TabHandler, TabHandler, ContextHandler),
@@ -54,7 +53,6 @@ impl TerminalTabs {
             terminals: HashMap::new(),
             bar: cx.new(|_| TabBarView::new(theme, handlers)),
             state_path,
-            connection,
             measurement,
             focused: None,
         }
@@ -80,11 +78,11 @@ impl TerminalTabs {
     /// Opens the tabs of the state file whose sessions the host has, one
     /// time, at the first list of the sessions. Returns `false` if there was
     /// nothing to open.
-    pub(crate) fn restore(&mut self, host: &HostState) -> bool {
+    pub(crate) fn restore(&mut self, hosts: &Hosts) -> bool {
         let Some(mut restored) = self.restored.take() else {
             return !self.tabs.is_empty();
         };
-        restored.retain_existing(host);
+        restored.retain_existing(hosts);
         self.tabs = restored;
         !self.tabs.is_empty()
     }
@@ -93,29 +91,37 @@ impl TerminalTabs {
     /// tabs, and gives the focus to a newly active tab.
     pub(crate) fn sync(
         &mut self,
-        host: &HostState,
+        hosts: &Hosts,
+        connections: &Connections,
         home: Option<&Path>,
         theme: DesktopTheme,
         window: &mut Window,
         cx: &mut Context<Workbench>,
     ) {
         if self.restored.is_none() {
-            self.tabs.retain_existing(host);
+            self.tabs.retain_existing(hosts);
         }
         let open = self.tabs.sessions().to_vec();
-        self.terminals.retain(|id, _| open.contains(id));
-        for id in &open {
-            if !self.terminals.contains_key(id) {
-                let terminal = self.new_terminal(id, theme, window, cx);
-                self.terminals.insert(id.clone(), terminal);
+        self.terminals.retain(|session, _| open.contains(session));
+        for session in &open {
+            if self.terminals.contains_key(session) {
+                continue;
             }
+            let Some(connection) = connections.get(&session.host) else {
+                continue;
+            };
+            let terminal = self.new_terminal(session, connection, theme, window, cx);
+            if let Some(entry) = hosts.get(&session.host) {
+                terminal.update(cx, |terminal, cx| terminal.set_link(&entry.link, cx));
+            }
+            self.terminals.insert(session.clone(), terminal);
         }
-        let active = self.tabs.active().map(str::to_owned);
+        let active = self.tabs.active().cloned();
         let size = self
             .active_terminal()
             .and_then(|terminal| terminal.read(cx).grid_size());
-        for (id, terminal) in &self.terminals {
-            let visible = active.as_deref() == Some(id.as_str());
+        for (session, terminal) in &self.terminals {
+            let visible = active.as_ref() == Some(session);
             terminal.update(cx, |terminal, cx| {
                 terminal.set_visible(visible, window, cx);
                 if let (false, Some(size)) = (visible, size) {
@@ -129,7 +135,7 @@ impl TerminalTabs {
             }
             self.focused = active;
         }
-        let items = self.tabs.items(host, home);
+        let items = self.tabs.items(hosts, home);
         self.bar.update(cx, |bar, cx| bar.set_items(items, cx));
         if self.restored.is_none() && self.tabs != self.saved {
             self.saved = self.tabs.clone();
@@ -139,14 +145,15 @@ impl TerminalTabs {
 
     fn new_terminal(
         &self,
-        id: &str,
+        session: &SessionRef,
+        connection: &HostConnection,
         theme: DesktopTheme,
         window: &mut Window,
         cx: &mut Context<Workbench>,
     ) -> Entity<TerminalTab> {
-        let connection = self.connection.clone();
+        let connection = connection.clone();
         let measurement = self.measurement.clone();
-        let id = id.to_owned();
+        let id = session.id.clone();
         cx.new(|cx| TerminalTab::new(id, connection, &theme, measurement, window, cx))
     }
 
@@ -157,10 +164,13 @@ impl TerminalTabs {
         }
     }
 
-    /// Tells each terminal whether the connection to the daemon is up.
-    pub(crate) fn set_link(&self, link: &Link, cx: &mut App) {
-        for terminal in self.terminals.values() {
-            terminal.update(cx, |terminal, cx| terminal.set_link(link, cx));
+    /// Tells each terminal of `host` whether the connection to its daemon
+    /// is up. The terminals of other hosts keep their attach.
+    pub(crate) fn set_link(&self, host: &HostId, link: &Link, cx: &mut App) {
+        for (session, terminal) in &self.terminals {
+            if &session.host == host {
+                terminal.update(cx, |terminal, cx| terminal.set_link(link, cx));
+            }
         }
     }
 
