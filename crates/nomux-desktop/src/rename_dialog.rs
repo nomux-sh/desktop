@@ -1,6 +1,6 @@
-//! The dialog that asks for the new name of a session: one line of text in a
-//! modal dialog. Enter gives the name, Escape cancels, and an empty line
-//! clears the name.
+//! The dialog that asks for the new name of a session or of a host: one line
+//! of text in a modal dialog. Enter gives the name, Escape cancels, and an
+//! empty line clears the name.
 
 use std::rc::Rc;
 
@@ -18,8 +18,36 @@ pub(crate) type SubmitHandler = Rc<dyn Fn(Option<String>, &mut Window, &mut App)
 /// The dialog was cancelled.
 pub(crate) type CancelHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
+/// The words of the dialog.
+pub(crate) struct DialogText {
+    pub(crate) title: &'static str,
+    pub(crate) hint: &'static str,
+    /// A line under the field, for example the address of a host.
+    pub(crate) detail: Option<String>,
+}
+
+impl DialogText {
+    pub(crate) fn session() -> Self {
+        Self {
+            title: "Rename session",
+            hint: "Enter renames. Escape cancels. An empty name clears the name.",
+            detail: None,
+        }
+    }
+
+    /// The text for a host at `address`.
+    pub(crate) fn host(address: &str) -> Self {
+        Self {
+            title: "Rename host",
+            hint: "Enter renames. Escape cancels. An empty name gives the first name back.",
+            detail: Some(format!("Address: {address}")),
+        }
+    }
+}
+
 pub(crate) struct RenameDialog {
     theme: DesktopTheme,
+    text: DialogText,
     editor: LineEditor,
     focus: FocusHandle,
     rename: FocusHandle,
@@ -32,12 +60,14 @@ impl RenameDialog {
     pub(crate) fn new(
         theme: DesktopTheme,
         name: &str,
+        text: DialogText,
         handlers: (SubmitHandler, CancelHandler),
         cx: &mut Context<Self>,
     ) -> Self {
         let (on_submit, on_cancel) = handlers;
         Self {
             theme,
+            text,
             editor: LineEditor::new(name),
             focus: cx.focus_handle(),
             rename: cx.focus_handle(),
@@ -121,8 +151,10 @@ impl Render for RenameDialog {
             .child(before.to_owned())
             .child(cursor)
             .child(after.to_owned());
-        let hint = modal::text(theme, TextStyle::Meta, ColorToken::TextMuted)
-            .child("Enter renames. Escape cancels. An empty name clears the name.");
+        let hint = modal::text(theme, TextStyle::Meta, ColorToken::TextMuted).child(self.text.hint);
+        let detail = self.text.detail.clone().map(|detail| {
+            modal::text(theme, TextStyle::Meta, ColorToken::TextSecondary).child(detail)
+        });
         let buttons = modal::button_row(
             theme,
             modal::primary_button(theme, "rename-submit", "Rename", &self.rename)
@@ -137,9 +169,10 @@ impl Render for RenameDialog {
             .flex_col()
             .gap(theme.length(LengthToken::Space2))
             .child(line)
+            .children(detail)
             .child(hint)
             .child(buttons);
-        modal::modal(theme, "rename-dialog", "Rename session", body)
+        modal::modal(theme, "rename-dialog", self.text.title, body)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key_down))
     }

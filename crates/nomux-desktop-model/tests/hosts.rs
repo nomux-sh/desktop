@@ -101,20 +101,58 @@ fn a_lost_host_changes_nothing_in_another_host() {
         .filter(|tile| matches!(&tile.target, TileTarget::Project(host, _) if host.is_local()))
         .collect::<Vec<_>>();
     assert_eq!(local_after, local_before);
-    let online: Vec<(String, bool)> = rail(&hosts, &selection)
+    let marks: Vec<(String, Option<GlyphState>)> = rail(&hosts, &selection)
         .into_iter()
         .filter_map(|tile| match tile.kind {
-            TileKind::Host { name, online } => Some((name, online)),
+            TileKind::Host { state, .. } => Some((tile.name, state)),
             _ => None,
         })
         .collect();
     assert_eq!(
-        online,
+        marks,
         [
-            ("This computer".to_owned(), true),
-            ("ada@vps".to_owned(), false)
+            ("This computer".to_owned(), Some(GlyphState::Working)),
+            ("vps".to_owned(), Some(GlyphState::Error))
         ]
     );
+}
+
+#[test]
+fn only_the_selected_host_is_open_and_a_renamed_host_keeps_its_tile() {
+    let mut hosts = two_hosts();
+    hosts.rename(&vps(), "build-box");
+    let mut selection = Selection::default();
+    selection.select_host(vps(), &hosts);
+
+    let tiles = rail(&hosts, &selection);
+
+    assert_eq!(tiles.len(), 2, "one tile for each host at the top level");
+    let [local, remote] = &tiles[..] else {
+        panic!("two tiles");
+    };
+    assert_eq!(remote.name, "build-box");
+    match (&local.kind, &remote.kind) {
+        (
+            TileKind::Host {
+                open: false,
+                children: local_children,
+                ..
+            },
+            TileKind::Host {
+                open: true,
+                label,
+                address,
+                children,
+                ..
+            },
+        ) => {
+            assert_eq!(address, "ada@vps");
+            assert!(local_children.is_empty());
+            assert_eq!(label, "BB");
+            assert!(!children.is_empty());
+        }
+        other => panic!("unexpected tiles: {other:?}"),
+    }
 }
 
 #[test]

@@ -12,8 +12,14 @@ pub(crate) fn card(
     detail: String,
     action: impl IntoElement,
 ) -> impl IntoElement {
+    frame(theme, headline)
+        .child(note(theme, detail))
+        .child(action)
+}
+
+/// The box of a card with its headline. The caller adds the content.
+pub(crate) fn frame(theme: &DesktopTheme, headline: String) -> Div {
     let font = theme.font(TextStyle::Title);
-    let meta = theme.font(TextStyle::Meta);
     div()
         .flex()
         .flex_col()
@@ -31,16 +37,18 @@ pub(crate) fn card(
                 .text_color(theme.color(ColorToken::TextPrimary))
                 .child(headline),
         )
-        .child(
-            div()
-                .max_w(theme.length(LengthToken::Space4) * 24.0)
-                .font_family(meta.family)
-                .text_size(theme.font_size(TextStyle::Meta))
-                .text_color(theme.color(ColorToken::TextMuted))
-                .text_center()
-                .child(detail),
-        )
-        .child(action)
+}
+
+/// A centred paragraph of a card, in the quiet colour.
+pub(crate) fn note(theme: &DesktopTheme, text: String) -> Div {
+    let meta = theme.font(TextStyle::Meta);
+    div()
+        .max_w(theme.length(LengthToken::Space4) * 24.0)
+        .font_family(meta.family)
+        .text_size(theme.font_size(TextStyle::Meta))
+        .text_color(theme.color(ColorToken::TextMuted))
+        .text_center()
+        .child(text)
 }
 
 /// A full area of the window that centers `content` on the base surface.

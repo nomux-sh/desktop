@@ -11,6 +11,7 @@ mod context_menu;
 mod glyph;
 mod rail;
 mod sidebar;
+mod tooltip;
 
 use std::rc::Rc;
 

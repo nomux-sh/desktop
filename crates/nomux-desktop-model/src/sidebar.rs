@@ -8,7 +8,7 @@
 use std::path::Path;
 
 use nomux_client::{
-    AgentRun, Session, SessionState, Sourced, StatusSource, Worktree, WorktreeFlag,
+    AgentRun, AgentState, Session, SessionState, Sourced, StatusSource, Worktree, WorktreeFlag,
 };
 
 use crate::age::format_age;
@@ -16,6 +16,7 @@ use crate::attention::attention;
 use crate::glyph_state::GlyphState;
 use crate::host_state::HostState;
 use crate::hosts::{HostId, Hosts, SessionRef};
+use crate::notification::needs_you_text;
 use crate::onboarding::agent_tool;
 use crate::selection::{ProjectView, Selection};
 use crate::tabs::Tabs;
@@ -24,7 +25,8 @@ use crate::tree;
 /// The header and the rows of the sidebar.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SidebarContent {
-    /// The name of the Project, or the name of the sessions without one.
+    /// The name of the Project, or the name of the sessions without one. The
+    /// name of a remote host is before it: `build-box / api`.
     pub title: String,
     /// The number of rows that need the user.
     pub needs_you: usize,
@@ -165,9 +167,14 @@ pub fn sidebar_with_unset_tools(
     let host_id = selection.host();
     let host = hosts.state(host_id)?;
     let view = selection.project()?;
-    let title = match view {
+    let project = match view {
         ProjectView::Project(id) => host.workspace().tree.get(id)?.name.clone(),
         ProjectView::Unassigned => UNASSIGNED_TITLE.to_owned(),
+    };
+    let title = if host_id.is_local() {
+        project
+    } else {
+        format!("{} / {project}", hosts.short_name(host_id))
     };
     let context = RowContext {
         host: host_id,
@@ -288,8 +295,8 @@ fn attention_rows(
                 unset_tools,
             };
             let mut row = session_row(session, host.run(&session.id), &context);
-            if let HostId::Remote(destination) = host_id {
-                row.name = format!("{} · {destination}", row.name);
+            if !host_id.is_local() {
+                row.name = format!("{} · {}", row.name, hosts.short_name(host_id));
             }
             Some(row)
         })
@@ -333,18 +340,22 @@ fn session_row(session: &Session, run: Option<&AgentRun>, context: &RowContext<'
     let secondary = if session.state == SessionState::Dormant {
         Some("dormant · restores on open".to_owned())
     } else {
-        run.and_then(|run| {
-            run.status
-                .message
-                .as_ref()
-                .map(|message| message.value.clone())
-        })
-        .or_else(|| match kind {
-            SessionKind::Shell => Some(
-                reported(|run| run.status.tool.as_ref()).unwrap_or_else(|| program_name(session)),
-            ),
-            SessionKind::Agent => None,
-        })
+        run.and_then(needs_you_words)
+            .or_else(|| {
+                run.and_then(|run| {
+                    run.status
+                        .message
+                        .as_ref()
+                        .map(|message| message.value.clone())
+                })
+            })
+            .or_else(|| match kind {
+                SessionKind::Shell => Some(
+                    reported(|run| run.status.tool.as_ref())
+                        .unwrap_or_else(|| program_name(session)),
+                ),
+                SessionKind::Agent => None,
+            })
     };
     let children = run.filter(|run| !run.children.is_empty()).map(|run| {
         let states = run
@@ -378,6 +389,22 @@ fn session_row(session: &Session, run: Option<&AgentRun>, context: &RowContext<'
             SessionKind::Agent => None,
         },
     }
+}
+
+/// The words of a session that waits for the user, when its message is no
+/// sentence: a program that reports its raw state (`waiting-for-you`) gets
+/// the words of the notification, as a local session does.
+fn needs_you_words(run: &AgentRun) -> Option<String> {
+    let AgentState::NeedsYou(wait) = run.status.state else {
+        return None;
+    };
+    let raw = run.status.message.as_ref().is_none_or(|message| {
+        let text = message.value.as_str();
+        text.chars()
+            .all(|c| c.is_ascii_lowercase() || c == '-' || c == '_')
+            && text.contains(['-', '_'])
+    });
+    raw.then(|| needs_you_text(wait).to_owned())
 }
 
 /// The program of the tool that a session without a status report runs: the

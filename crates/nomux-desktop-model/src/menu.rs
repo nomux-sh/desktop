@@ -59,6 +59,8 @@ pub enum MenuCommand {
     /// Removes the Project from the workspace tree. No file and no session
     /// changes.
     RemoveProject(ProjectRef),
+    /// Asks for a new name of the remote host.
+    RenameHost(HostId),
     /// Asks, then removes the remote host from the client. No session ends:
     /// the daemon of the host keeps them.
     RemoveHost(HostId),
@@ -144,10 +146,10 @@ pub fn entries(target: &MenuTarget) -> Vec<MenuEntry> {
                 MenuCommand::RemoveProject(project.clone()),
             ),
         ],
-        MenuTarget::Host(host) => vec![MenuEntry::destructive(
-            "Remove host...",
-            MenuCommand::RemoveHost(host.clone()),
-        )],
+        MenuTarget::Host(host) => vec![
+            MenuEntry::new("Rename host...", MenuCommand::RenameHost(host.clone())),
+            MenuEntry::destructive("Remove host...", MenuCommand::RemoveHost(host.clone())),
+        ],
     }
 }
 
@@ -169,7 +171,7 @@ pub fn project_entries(hosts: &Hosts) -> Vec<MenuEntry> {
                 .map(|node| {
                     let label = match &entry.id {
                         HostId::Local => node.name.clone(),
-                        HostId::Remote(destination) => format!("{} · {destination}", node.name),
+                        host => format!("{} · {}", node.name, hosts.short_name(host)),
                     };
                     let project = ProjectRef {
                         host: entry.id.clone(),
@@ -192,8 +194,8 @@ pub const KILL_DETAIL: &str = "Its program ends. This cannot be undone.";
 
 /// The question before a remote host is removed.
 #[must_use]
-pub fn remove_host_question(destination: &str) -> String {
-    format!("Remove the host \"{destination}\"?")
+pub fn remove_host_question(name: &str) -> String {
+    format!("Remove the host \"{name}\"?")
 }
 
 /// What the answer to [`remove_host_question`] explains.
@@ -205,14 +207,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_host_menu_removes_the_host_and_asks_first() {
+    fn a_host_menu_renames_the_host_and_removes_it_after_a_question() {
         let host = HostId::remote("ada@vps").unwrap();
 
         let entries = entries(&MenuTarget::Host(host.clone()));
 
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].command, MenuCommand::RemoveHost(host));
-        assert!(entries[0].destructive);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].command, MenuCommand::RenameHost(host.clone()));
+        assert!(!entries[0].destructive);
+        assert_eq!(entries[1].command, MenuCommand::RemoveHost(host));
+        assert!(entries[1].destructive);
         assert!(remove_host_question("ada@vps").contains("ada@vps"));
     }
 }

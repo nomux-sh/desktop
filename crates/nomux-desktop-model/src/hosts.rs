@@ -10,6 +10,15 @@ use crate::host_state::HostState;
 /// The longest SSH destination that the client accepts.
 const MAX_DESTINATION: usize = 255;
 
+/// The most characters of a name that the user gives to a host.
+const MAX_HOST_NAME: usize = 64;
+
+/// The most characters of a host name in a line with other text.
+const MAX_SHORT_NAME: usize = 16;
+
+/// The name that the window shows for the local host.
+const LOCAL_NAME: &str = "This computer";
+
 /// Which host: the local host, or a remote host. The identity of a remote
 /// host is the SSH destination as the user typed it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
@@ -53,14 +62,51 @@ impl HostId {
         }
     }
 
-    /// The name that the window shows for the host.
+    /// The name that the window shows for a host that the user did not
+    /// rename: the host name of the destination, without the scheme, the
+    /// user and the port. An alias of the SSH configuration and an address
+    /// stay as typed.
     #[must_use]
-    pub fn name(&self) -> &str {
+    pub fn default_name(&self) -> &str {
         match self {
-            Self::Local => "This computer",
-            Self::Remote(destination) => destination,
+            Self::Local => LOCAL_NAME,
+            Self::Remote(destination) => host_name(destination),
         }
     }
+}
+
+/// The host name in `[ssh://][user@]host[:port]`.
+fn host_name(destination: &str) -> &str {
+    let rest = destination.strip_prefix("ssh://").unwrap_or(destination);
+    let rest = rest.trim_end_matches('/');
+    let rest = rest.rsplit_once('@').map_or(rest, |(_, host)| host);
+    let host = match rest
+        .strip_prefix('[')
+        .and_then(|inner| inner.split_once(']'))
+    {
+        Some((address, _)) => address,
+        None => match rest.split_once(':') {
+            Some((host, port))
+                if !port.is_empty() && port.chars().all(|digit| digit.is_ascii_digit()) =>
+            {
+                host
+            }
+            _ => rest,
+        },
+    };
+    if host.is_empty() { destination } else { host }
+}
+
+/// The name of a host that the user typed: trimmed, without a control
+/// character, at most [`MAX_HOST_NAME`] characters. `None` for an empty
+/// name: the host gets its default name.
+fn clean_host_name(name: &str) -> Option<String> {
+    let name: String = name
+        .chars()
+        .filter(|character| !character.is_control())
+        .collect();
+    let name: String = name.trim().chars().take(MAX_HOST_NAME).collect();
+    (!name.is_empty()).then_some(name)
 }
 
 /// A session of a host: the session identifiers are unique for one host
@@ -134,6 +180,8 @@ pub struct HostEntry {
     pub state: HostState,
     /// Whether the connection to the daemon of the host is up.
     pub link: Link,
+    /// The name that the user gave to the host. `None`: the default name.
+    pub name: Option<String>,
     /// The version of a running daemon that is too old, until the user
     /// replaces it.
     pub outdated_daemon: Option<String>,
@@ -142,15 +190,33 @@ pub struct HostEntry {
 }
 
 impl HostEntry {
+    /// The name that the window shows for the host.
+    #[must_use]
+    pub fn display_name(&self) -> &str {
+        self.name
+            .as_deref()
+            .unwrap_or_else(|| self.id.default_name())
+    }
+
     fn new(id: HostId, link: Link) -> Self {
         Self {
             id,
             state: HostState::default(),
             link,
+            name: None,
             outdated_daemon: None,
             loaded: false,
         }
     }
+}
+
+/// A remote host of the state file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedHost {
+    /// Which host.
+    pub id: HostId,
+    /// The name that the user gave to the host.
+    pub name: Option<String>,
 }
 
 /// The hosts of the client. The local host is first and cannot be removed.
@@ -199,6 +265,45 @@ impl Hosts {
         self.entries.iter_mut().find(|entry| &entry.id == id)
     }
 
+    /// The name that the window shows for the host `id`.
+    #[must_use]
+    pub fn display_name(&self, id: &HostId) -> String {
+        self.get(id)
+            .map_or_else(|| id.default_name(), HostEntry::display_name)
+            .to_owned()
+    }
+
+    /// The name of the host `id` for a line with other text: a long name is
+    /// cut in the middle.
+    #[must_use]
+    pub fn short_name(&self, id: &HostId) -> String {
+        let name = self.display_name(id);
+        let length = name.chars().count();
+        if length <= MAX_SHORT_NAME {
+            return name;
+        }
+        let keep = MAX_SHORT_NAME - 1;
+        let head = keep.div_ceil(2);
+        let tail = keep - head;
+        let start: String = name.chars().take(head).collect();
+        let end: String = name.chars().skip(length - tail).collect();
+        format!("{start}…{end}")
+    }
+
+    /// Gives the host `id` the name `name`. An empty name gives it the
+    /// default name back. `false` for the local host and for a host that the
+    /// client does not have.
+    pub fn rename(&mut self, id: &HostId, name: &str) -> bool {
+        if id.is_local() {
+            return false;
+        }
+        let Some(entry) = self.get_mut(id) else {
+            return false;
+        };
+        entry.name = clean_host_name(name);
+        true
+    }
+
     /// The state of the host `id`.
     #[must_use]
     pub fn state(&self, id: &HostId) -> Option<&HostState> {
@@ -224,25 +329,37 @@ impl Hosts {
         self.entries.len() > 1
     }
 
-    /// The remote hosts as the text of the state file: one destination for
-    /// each line, in the sequence in which the user added them. No secret is
-    /// in it.
+    /// The remote hosts as the text of the state file: one line for each
+    /// host, in the sequence in which the user added them. A line is the
+    /// destination, and after a tab the name that the user gave. No secret
+    /// is in it.
     #[must_use]
     pub fn to_text(&self) -> String {
         self.iter()
-            .filter_map(|entry| entry.id.destination())
-            .map(|destination| format!("{destination}\n"))
+            .filter_map(|entry| Some((entry.id.destination()?, entry.name.as_deref())))
+            .map(|(destination, name)| match name {
+                Some(name) => format!("{destination}\t{name}\n"),
+                None => format!("{destination}\n"),
+            })
             .collect()
     }
 
-    /// The remote hosts of the text of the state file, without a line that
-    /// is not a destination and without a host that is there twice.
+    /// The remote hosts of the text of the state file, each with its name,
+    /// without a line that is not a destination and without a host that is
+    /// there twice.
     #[must_use]
-    pub fn from_text(text: &str) -> Vec<HostId> {
-        let mut hosts: Vec<HostId> = Vec::new();
-        for id in text.lines().filter_map(HostId::remote) {
-            if !hosts.contains(&id) {
-                hosts.push(id);
+    pub fn from_text(text: &str) -> Vec<SavedHost> {
+        let mut hosts: Vec<SavedHost> = Vec::new();
+        for line in text.lines() {
+            let (destination, name) = line.split_once('\t').unwrap_or((line, ""));
+            let Some(id) = HostId::remote(destination) else {
+                continue;
+            };
+            if hosts.iter().all(|saved| saved.id != id) {
+                hosts.push(SavedHost {
+                    id,
+                    name: clean_host_name(name),
+                });
             }
         }
         hosts
@@ -304,10 +421,56 @@ mod tests {
         let text = hosts.to_text();
 
         assert_eq!(text, "ada@vps\nssh://build:2222\n");
-        assert_eq!(
-            Hosts::from_text(&format!("{text}ada@vps\n-bad\n\n")),
-            [remote("ada@vps"), remote("ssh://build:2222")]
-        );
+        let saved = Hosts::from_text(&format!("{text}ada@vps\n-bad\n\n"));
+        let ids: Vec<_> = saved.into_iter().map(|saved| saved.id).collect();
+        assert_eq!(ids, [remote("ada@vps"), remote("ssh://build:2222")]);
+    }
+
+    #[test]
+    fn a_long_name_is_cut_in_the_middle_for_a_line_with_other_text() {
+        let mut hosts = Hosts::default();
+        hosts.add_remote(remote("ada@a-very-long-build-server-name"));
+        hosts.add_remote(remote("ada@vps"));
+
+        let long = hosts.short_name(&remote("ada@a-very-long-build-server-name"));
+
+        assert_eq!(long.chars().count(), 16);
+        assert!(long.starts_with("a-very-") && long.ends_with("-name") && long.contains('…'));
+        assert_eq!(hosts.short_name(&remote("ada@vps")), "vps");
+    }
+
+    #[test]
+    fn the_default_name_is_the_host_without_user_scheme_and_port() {
+        for (destination, name) in [
+            ("ada@build-box", "build-box"),
+            ("ssh://ada@build-box:2222", "build-box"),
+            ("ssh://ada@127.0.0.1:22022/", "127.0.0.1"),
+            ("ssh://[::1]:22", "::1"),
+            ("work-vps", "work-vps"),
+            ("ada@host.example.com", "host.example.com"),
+        ] {
+            assert_eq!(remote(destination).default_name(), name, "{destination}");
+        }
+    }
+
+    #[test]
+    fn a_name_of_the_user_replaces_the_default_and_survives_the_text() {
+        let mut hosts = Hosts::default();
+        hosts.add_remote(remote("ada@vps"));
+        hosts.add_remote(remote("ssh://build:2222"));
+
+        assert!(hosts.rename(&remote("ada@vps"), "  Home\tserver \n"));
+        assert!(!hosts.rename(&HostId::Local, "Mine"));
+        assert_eq!(hosts.display_name(&remote("ada@vps")), "Homeserver");
+        assert_eq!(hosts.display_name(&remote("ssh://build:2222")), "build");
+        assert_eq!(hosts.display_name(&HostId::Local), "This computer");
+
+        let saved = Hosts::from_text(&hosts.to_text());
+        assert_eq!(saved[0].name.as_deref(), Some("Homeserver"));
+        assert_eq!(saved[1].name, None);
+
+        assert!(hosts.rename(&remote("ada@vps"), "   "));
+        assert_eq!(hosts.display_name(&remote("ada@vps")), "vps");
     }
 
     #[test]
