@@ -3,11 +3,12 @@
 
 mod sample;
 
-use nomux_client::{AgentState, SessionState};
+use nomux_client::{AgentState, SessionState, Sourced, StatusSource};
 use nomux_desktop_model::attention::attention;
 use nomux_desktop_model::connection::Link;
 use nomux_desktop_model::rail::{TileKind, TileTarget, rail};
-use nomux_desktop_model::{GlyphState, HostId, Hosts, Selection, SessionRef};
+use nomux_desktop_model::sidebar::sidebar;
+use nomux_desktop_model::{GlyphState, HostId, Hosts, ProjectView, Selection, SessionRef, Tabs};
 
 const DIRECTORY: &str = "/home/user/acme-web";
 
@@ -181,4 +182,33 @@ fn removing_the_selected_host_selects_the_local_host() {
     selection.reconcile(&hosts);
 
     assert!(selection.host().is_local());
+}
+
+#[test]
+fn the_header_names_the_host_and_a_raw_state_uses_the_words_of_a_local_session() {
+    let mut hosts = two_hosts();
+    hosts.rename(&vps(), "build-box");
+    let remote = hosts.get_mut(&vps()).expect("the remote host");
+    let mut run = sample::run("same", AgentState::NeedsYou(None));
+    run.status.message = Some(Sourced {
+        value: "waiting-for-you".to_owned(),
+        source: StatusSource::Adapter,
+    });
+    remote.state.set_agent_tree(nomux_client::AgentTree {
+        runs: vec![run],
+        attention: None,
+    });
+    let mut selection = Selection::default();
+    selection.select_project(vps(), ProjectView::Project("web".to_owned()), &hosts);
+
+    let content =
+        sidebar(&hosts, &selection, &Tabs::default(), 2_000_000, None).expect("a selected Project");
+
+    assert_eq!(content.title, "build-box / acme-web");
+    let row = content
+        .rows
+        .iter()
+        .find(|row| row.session_id == "same")
+        .expect("the session of the remote host");
+    assert_eq!(row.secondary.as_deref(), Some("Needs you"));
 }
