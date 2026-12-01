@@ -50,14 +50,16 @@ impl RenameDialog {
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         match keystroke.key.as_str() {
-            "enter" => self.submit(window, cx),
+            "enter" => {
+                // A focused button would also click on the release of Enter.
+                window.prevent_default();
+                self.submit(window, cx);
+            }
             "escape" => (self.on_cancel)(window, cx),
             "tab" => {
                 let order = [&self.focus, &self.cancel, &self.rename];
                 modal::move_focus(&order, keystroke.modifiers.shift, window, cx);
             }
-            "space" if self.cancel.is_focused(window) => (self.on_cancel)(window, cx),
-            "space" if self.rename.is_focused(window) => self.submit(window, cx),
             _ if !self.focus.is_focused(window) => {}
             "backspace" => self.editor.backspace(),
             "delete" => self.editor.delete(),

@@ -1,5 +1,5 @@
-//! The check box: a box with a check mark and a label. A click or the key
-//! Space toggles it; the owner holds the state and the key.
+//! The check box: a box with a check mark and a label. A click toggles it,
+//! and so does Space on the focused box (GPUI sends a click). The owner holds the state.
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
