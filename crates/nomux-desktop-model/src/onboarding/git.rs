@@ -17,8 +17,9 @@ pub const EXTENSION_ID: &str = "nomux.git";
 /// The directory name of the package in the app.
 pub const PACKAGE: &str = "git";
 
-/// The first version of the extension that reports the worktrees.
-const FIRST_VERSION_WITH_WORKTREES: &str = "0.2.0";
+/// The first version of the extension that reports the worktrees with the
+/// number of changed files. An older one is offered the update.
+const FIRST_VERSION_WITH_WORKTREES: &str = "0.3.0";
 
 /// The folder entry of the manifest that stands for a folder of the user.
 pub const FOLDER_PLACEHOLDER: &str = "${worktree}";

@@ -329,6 +329,7 @@ fn worktree(path: &str) -> nomux_client::Worktree {
         tool: None,
         mark: nomux_client::Mark::None,
         trash_id: None,
+        changed_files: None,
     }
 }
 

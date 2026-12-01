@@ -22,7 +22,7 @@ fn installed(version: &str, folders: &[&str]) -> Option<InstalledGit> {
 
 fn package() -> GitPackage {
     GitPackage {
-        version: "0.2.0".to_owned(),
+        version: "0.3.0".to_owned(),
         folders: vec!["${worktree}".to_owned()],
         process: vec!["git".to_owned()],
         network: false,
@@ -47,25 +47,31 @@ fn label(onboarding: &Onboarding) -> Option<String> {
 fn a_repository_without_the_extension_or_with_an_old_one_gets_the_offer() {
     let none = onboarding(None, &["acme"], "");
     let old = onboarding(installed("0.1.0", &["/home/user/acme"]), &["acme"], "");
+    let without_count = onboarding(installed("0.2.0", &["/home/user/acme"]), &["acme"], "");
     assert_eq!(label(&none).as_deref(), Some("Show worktrees"));
     assert_eq!(label(&old).as_deref(), Some("Show worktrees"));
+    assert_eq!(
+        label(&without_count).as_deref(),
+        Some("Show worktrees"),
+        "0.2.0 has no count of changed files"
+    );
     assert_eq!(label(&onboarding(None, &[], "")), None, "no repository");
 }
 
 #[test]
 fn a_project_outside_the_granted_folders_gets_its_own_offer() {
-    let covered = onboarding(installed("0.2.0", &["/home/user/acme"]), &["acme"], "");
+    let covered = onboarding(installed("0.3.0", &["/home/user/acme"]), &["acme"], "");
     assert_eq!(label(&covered), None);
 
     let later = onboarding(
-        installed("0.2.0", &["/home/user/acme"]),
+        installed("0.3.0", &["/home/user/acme"]),
         &["acme", "web"],
         "",
     );
     assert_eq!(label(&later).as_deref(), Some("Show worktrees of web"));
 
     let two = onboarding(
-        installed("0.2.0", &["/home/user/acme"]),
+        installed("0.3.0", &["/home/user/acme"]),
         &["web", "api"],
         "",
     );
@@ -74,10 +80,10 @@ fn a_project_outside_the_granted_folders_gets_its_own_offer() {
 
 #[test]
 fn a_granted_folder_covers_complete_path_components_only() {
-    let parent = onboarding(installed("0.2.0", &["/home/user"]), &["acme"], "");
+    let parent = onboarding(installed("0.3.0", &["/home/user"]), &["acme"], "");
     assert_eq!(label(&parent), None, "a folder below a granted folder");
 
-    let sibling = onboarding(installed("0.2.0", &["/home/user/acme"]), &["acme-two"], "");
+    let sibling = onboarding(installed("0.3.0", &["/home/user/acme"]), &["acme-two"], "");
     assert_eq!(
         label(&sibling).as_deref(),
         Some("Show worktrees of acme-two"),
@@ -95,14 +101,14 @@ fn not_now_survives_a_restart_and_a_later_project_is_offered_again() {
     assert_eq!(label(&restarted), None);
 
     let mut later = onboarding(
-        installed("0.2.0", &["/home/user/acme"]),
+        installed("0.3.0", &["/home/user/acme"]),
         &["acme", "web"],
         "",
     );
     let saved = later.not_now_git().expect("a new choice");
     assert_eq!(label(&later), None);
     let mut restarted = onboarding(
-        installed("0.2.0", &["/home/user/acme"]),
+        installed("0.3.0", &["/home/user/acme"]),
         &["acme", "web", "api"],
         &saved,
     );
@@ -124,7 +130,7 @@ fn the_plan_lists_each_folder_and_keeps_the_old_grants() {
     let plan = facts.plan(&package(), &[&web], false).expect("a plan");
 
     assert_eq!(plan.replaces.as_deref(), Some("0.1.0"));
-    assert_eq!(plan.version, "0.2.0");
+    assert_eq!(plan.version, "0.3.0");
     assert_eq!(
         plan.granted_folders(),
         ["/home/user/acme", "/home/user/web"]
@@ -151,7 +157,7 @@ fn with_worktrees(name: &str, worktrees: &[&str]) -> GitProject {
 fn a_worktree_outside_the_granted_folders_is_offered_and_listed_as_new() {
     let acme = with_worktrees("acme", &["/home/user/acme/inside", "/home/user/acme-fix"]);
     let facts = GitFacts {
-        installed: installed("0.2.0", &["/home/user/acme"]),
+        installed: installed("0.3.0", &["/home/user/acme"]),
         repositories: vec![acme.clone()],
     };
     assert_eq!(facts.without_worktrees(), [&acme], "the sibling is outside");
@@ -171,7 +177,7 @@ fn a_worktree_outside_the_granted_folders_is_offered_and_listed_as_new() {
     );
 
     let covered = GitFacts {
-        installed: installed("0.2.0", &["/home/user/acme", "/home/user/acme-fix"]),
+        installed: installed("0.3.0", &["/home/user/acme", "/home/user/acme-fix"]),
         repositories: vec![acme],
     };
     assert!(covered.without_worktrees().is_empty());
@@ -239,7 +245,7 @@ fn the_choice_for_later_projects_is_saved_with_apply_and_not_with_cancel() {
 
 #[test]
 fn a_project_added_later_is_granted_at_once_only_with_the_choice_and_one_time() {
-    let granted = installed("0.2.0", &["/home/user/acme"]);
+    let granted = installed("0.3.0", &["/home/user/acme"]);
     let mut without = onboarding(granted.clone(), &["acme", "web"], "");
     assert!(!without.automatic_grant_due(), "no choice: no silent grant");
 
