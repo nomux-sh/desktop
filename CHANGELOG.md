@@ -26,10 +26,12 @@ To see the changes that are not in a version, run `git cliff --unreleased`.
 - Keep the worktree rows when each worktree is closed
 - Wrap the long lines of the change in the review
 - Toggle the check box with Space once and keep Enter for Apply
+- Show the reason of a failed update and count sessions by the daemon
 
 ### Documentation
 
 - Describe the shared modal dialog
+- Say where the number of sessions in the update dialog comes from
 ## [0.1.1] - 2026-11-27
 
 ### Added
