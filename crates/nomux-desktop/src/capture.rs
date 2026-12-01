@@ -16,7 +16,8 @@
 //! worktrees to its introduction, or to its review of the permissions, or the
 //! setup of the agent status to its review, before the frame. The option
 //! `--capture-rename` opens the dialog that renames the first session. The
-//! option `--capture-add-host` opens the dialog that adds a host. The
+//! option `--capture-add-host` opens the dialog that adds a host. The option
+//! `--capture-remote-host` selects the first remote host. The
 //! option `--capture-update-failure` shows the notice of a failed update.
 //!
 //! The option `--capture-settings` opens the settings window before the

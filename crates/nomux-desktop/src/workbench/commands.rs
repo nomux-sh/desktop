@@ -577,4 +577,17 @@ impl Workbench {
     pub fn open_add_host_for_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_add_host(window, cx);
     }
+
+    /// Selects the first remote host for the picture of the capture mode.
+    pub fn select_remote_host_for_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let remote = self
+            .hosts
+            .iter()
+            .map(|entry| entry.id.clone())
+            .find(|id| !id.is_local());
+        if let Some(host) = remote {
+            self.selection.select_host(host, &self.hosts);
+            self.refresh(window, cx);
+        }
+    }
 }
