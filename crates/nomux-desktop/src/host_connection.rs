@@ -15,7 +15,7 @@ use nomux_client::{
     AgentTree, Client, ClientError, ClientKind, HostEvent, NewSession, ProjectWorktrees, Session,
     Workspace,
 };
-use nomux_desktop_model::{HostFinding, Reload, shown_count};
+use nomux_desktop_model::{HostFinding, HostKeyProblem, Reload, shown_count};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 use tokio::time::{interval, sleep_until};
@@ -74,6 +74,12 @@ pub enum HostRequest {
     ReplaceDaemon,
     /// Connect now, without the wait of the retry.
     ConnectNow,
+    /// The user compared the fingerprint of an unknown host key and trusts
+    /// it: add the key to the file of known hosts, then connect.
+    TrustKey {
+        /// The fingerprint that the user saw.
+        fingerprint: String,
+    },
     /// The user agreed to install or update the nomux programs on the host:
     /// connect and do it. Only a remote host that asked for it needs this.
     Install,
@@ -120,6 +126,11 @@ pub enum HostUpdate {
     /// The probe of a remote host found that its nomux programs are missing
     /// or older. The host has no change. [`HostRequest::Install`] makes it.
     NeedsInstall(HostFinding),
+    /// The host sent a key that the client does not trust.
+    /// [`HostRequest::TrustKey`] trusts an unknown key. A changed key stays
+    /// refused. The client tries again only after
+    /// [`HostRequest::ConnectNow`].
+    KeyProblem(HostKeyProblem),
     /// A request failed, in English for the user.
     Failed(String),
 }
@@ -250,6 +261,7 @@ pub(crate) async fn control_request(
         HostRequest::Attach(_)
         | HostRequest::ReplaceDaemon
         | HostRequest::ConnectNow
+        | HostRequest::TrustKey { .. }
         | HostRequest::Install => Ok(()),
     }
 }

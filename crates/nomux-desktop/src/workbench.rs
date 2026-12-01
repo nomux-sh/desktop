@@ -14,9 +14,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, AnyView, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, ParentElement, Pixels, Point, Render, StatefulInteractiveElement, StyleRefinement,
-    Styled, Subscription, SystemNotification, Task, Window, WindowAppearance, div,
+    AnyElement, AnyView, AppContext, Context, Div, Entity, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, ParentElement, Pixels, Point, Render,
+    StatefulInteractiveElement, StyleRefinement, Styled, Subscription, SystemNotification, Task,
+    Window, WindowAppearance, div,
 };
 use nomux_client::{EventBody, HostEvent};
 use nomux_desktop_model::appearance::Appearance;
@@ -28,7 +29,7 @@ use nomux_desktop_model::notification::{Notifier, Viewing};
 use nomux_desktop_model::rail::TileTarget;
 use nomux_desktop_model::sidebar::sidebar_with_unset_tools;
 use nomux_desktop_model::{
-    HostEntry, HostId, Hosts, ProjectView, Reload, Selection, SessionRef, UnknownHostKey, rail,
+    HostEntry, HostId, HostKeyProblem, Hosts, ProjectView, Reload, Selection, SessionRef, rail,
 };
 use nomux_desktop_theme::{ColorToken, DesktopTheme, DurationToken, LengthToken, TextStyle};
 use nomux_sidebar::{ClickHandler, ContextHandler, RailHandlers, RailView, SidebarView};
@@ -615,6 +616,9 @@ impl Workbench {
             HostUpdate::ConnectionLost(reason) => self.set_link(host, Link::Down { reason }, cx),
             HostUpdate::Connected => self.set_link(host, Link::Up, cx),
             HostUpdate::Blocked(reason) => self.set_link(host, Link::Blocked { reason }, cx),
+            HostUpdate::KeyProblem(problem) => {
+                self.set_link(host, Link::KeyProblem(problem), cx);
+            }
             HostUpdate::NeedsInstall(finding) => {
                 self.set_link(host, Link::NeedsInstall(finding), cx);
             }
@@ -1012,7 +1016,7 @@ impl Workbench {
 
     /// The card for a link of `host` that is not up: the reason, and the
     /// button that connects again now.
-    fn link_card(&self, host: &HostId, link: &Link, _cx: &mut Context<Self>) -> AnyElement {
+    fn link_card(&self, host: &HostId, link: &Link, cx: &mut Context<Self>) -> AnyElement {
         let name = self.hosts.display_name(host);
         let (headline, detail, label) = match (host, link) {
             (_, Link::Up) => (String::new(), String::new(), ""),
@@ -1044,6 +1048,7 @@ impl Workbench {
                 ),
                 "Connect again now",
             ),
+            (_, Link::KeyProblem(_)) => (String::new(), String::new(), "Try again"),
             (_, Link::NeedsInstall(finding)) => (
                 finding.headline(),
                 finding.detail(self.sessions_on(host)),
@@ -1068,12 +1073,41 @@ impl Workbench {
                     });
                 }
             });
-        if let (HostId::Remote(_), Link::Blocked { reason }) = (host, link)
-            && let Some(key) = UnknownHostKey::parse(reason)
-        {
-            return host_key_card::card(&self.theme, &name, &key, action).into_any_element();
+        if let Link::KeyProblem(problem) = link {
+            let actions = self.key_actions(host, problem, action, cx);
+            return host_key_card::card(&self.theme, &name, problem, actions).into_any_element();
         }
         card::card(&self.theme, headline, detail, action).into_any_element()
+    }
+
+    /// The buttons under the key card: "Trust this key" for an unknown key,
+    /// and `try_again`. A changed key has no button that accepts it.
+    fn key_actions(
+        &self,
+        host: &HostId,
+        problem: &HostKeyProblem,
+        try_again: impl IntoElement,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let row = div()
+            .flex()
+            .gap(self.theme.length(LengthToken::Space2))
+            .child(try_again);
+        let HostKeyProblem::Unknown(key) = problem else {
+            return row;
+        };
+        let workbench = cx.entity().downgrade();
+        let host = host.clone();
+        let fingerprint = key.fingerprint.clone();
+        let trust = nomux_sidebar::button(&self.theme, "Trust this key")
+            .id("trust-key")
+            .on_click(move |_, window, cx| {
+                let (host, fingerprint) = (host.clone(), fingerprint.clone());
+                let _ = workbench.update(cx, |workbench, cx| {
+                    workbench.confirm_trust_key(host, fingerprint, window, cx);
+                });
+            });
+        row.child(trust)
     }
 
     /// The number of sessions that the client shows for `host`, `None`

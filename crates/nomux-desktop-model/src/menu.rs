@@ -202,6 +202,17 @@ pub fn remove_host_question(name: &str) -> String {
 pub const REMOVE_HOST_DETAIL: &str = "The sessions of the host keep running. nomux only forgets \
      the host. Add it again to work with its sessions.";
 
+/// The question before the app trusts the key of a host. It repeats the
+/// fingerprint: the user compares it with the key of the host.
+#[must_use]
+pub fn trust_key_question(name: &str, fingerprint: &str) -> String {
+    format!("Trust this key for \"{name}\"?\n{fingerprint}")
+}
+
+/// What the answer to [`trust_key_question`] explains.
+pub const TRUST_KEY_DETAIL: &str = "nomux adds one line with this key to your file of known \
+     hosts. It changes no other line. Only trust the key if the fingerprint is the one of the host.";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,5 +229,12 @@ mod tests {
         assert_eq!(entries[1].command, MenuCommand::RemoveHost(host));
         assert!(entries[1].destructive);
         assert!(remove_host_question("ada@vps").contains("ada@vps"));
+    }
+
+    #[test]
+    fn the_question_before_a_trust_repeats_the_fingerprint() {
+        let question = trust_key_question("ada@vps", "SHA256:abc/def");
+
+        assert!(question.contains("ada@vps") && question.contains("SHA256:abc/def"));
     }
 }

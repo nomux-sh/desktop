@@ -61,7 +61,7 @@ pub use age::format_age;
 pub use daemon_support::{DaemonSupport, MINIMUM_DAEMON_VERSION, daemon_support};
 pub use glyph_state::GlyphState;
 pub use host_finding::{HostFinding, INSTALL_PLACE, INSTALL_SIZE};
-pub use host_key::UnknownHostKey;
+pub use host_key::{ChangedHostKey, HostKeyProblem, UnknownHostKey};
 pub use host_state::{HostState, Reload, project_name, shown_count};
 pub use hosts::{HostEntry, HostId, Hosts, ProjectRef, SavedHost, SessionRef};
 pub use line_editor::LineEditor;
