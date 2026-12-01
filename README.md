@@ -1,12 +1,12 @@
 # desktop
 
-The desktop client of nomux. It shows the sessions, the agents and the projects of one or more hosts in a native window. It is written in Rust with GPUI and connects to the nomux daemon; it starts no session process of its own.
+The desktop client of nomux. It shows the sessions, the agents and the projects of the local host in a native window. It is written in Rust with GPUI and connects to the nomux daemon; it starts no session process of its own.
 
 This repository is a part of [nomux](https://github.com/nomux-sh), a native and lightweight agentic development environment. Sessions stay alive on the host when the client disconnects.
 
 ## Status
 
-Version 0.1.0 is the first pre-release. Versions earlier than 1.0.0 are pre-releases: interfaces can change between minor versions.
+Versions earlier than 1.0.0 are pre-releases: interfaces can change between minor versions.
 
 ### What works
 
@@ -19,6 +19,9 @@ Version 0.1.0 is the first pre-release. Versions earlier than 1.0.0 are pre-rele
 - The sidebar: the Sessions of the Project with their name (the name of the directory when the session has none) and their program, their state glyphs from the Agent runs and the events of the daemon (needs you first), the closed Child work of an agent ("+N"), the age. The sessions outside each Project have their own tile (`~`).
 - Worktree rows: a Project with two worktrees or more shows a row for each worktree (name, branch, and "changes" if the worktree has changes that are not committed). The sessions of a worktree are below its row. A click on the row closes the worktree: its slot then shows the most urgent state of its sessions and the row shows "+N". The context menu of a worktree row has "New session", which starts in the directory of the worktree. A Project with one worktree, or none, has no worktree row. A Project that is a git repository gets a quiet line "Show worktrees" until the host has the `nomux.git` extension: the setup shows each permission and installs nothing before Apply. `nomux ext rm nomux.git` removes it.
 - The attention list at the top of the sidebar: the sessions of all Projects that need you, then the ones that are done and not seen, then the ones that work (oldest state first). It is hidden when empty. Cmd-J (macOS) or Ctrl-Shift-J (Linux) opens the tab of the next session that needs you, in any Project ([Attention list](docs/architecture.md#attention-list)).
+- When the connection to the daemon is lost, the last screen stays under a card with the reason and the button "Connect again now". The client also tries again by itself.
+- Updates: the app checks for a newer release, and on macOS it replaces itself when you press **Update** ([Updates](#updates)).
+- Agent status: a setup with a diff and Apply, for the status of Claude Code in the rows ([Show the status of Claude Code](#show-the-status-of-claude-code)).
 - Each terminal tab attaches to its session. Keys with modifiers, function keys, the application cursor mode, bracketed paste, text input and IME composition, mouse reports when the program asks for them, the wheel on the alternate screen, the wheel into the history, selection and copy, paste, resize.
 - A program that asks the terminal (device attributes, cursor position) gets the answer from the session holder of nomux; a colour query gets a fixed dark palette.
 - Closing the window detaches: the sessions continue (`nomux ls`).
@@ -30,11 +33,10 @@ Version 0.1.0 is the first pre-release. Versions earlier than 1.0.0 are pre-rele
 ### What is not built yet
 
 - The count of the changed files in a worktree row: the protocol only says that a worktree has changes that are not committed.
-- Splits, the agent view, diffs, extensions, remote hosts, Linux packages (`.deb`, `.rpm`), a notarised macOS image, automatic updates, Windows.
+- Remote hosts, splits, the agent view, diffs, Linux packages (`.deb`, `.rpm`), a signed and notarised macOS image, Windows.
 - The kitty keyboard protocol: keys use the xterm encoding. The application keypad mode: GPUI does not tell a keypad key from the same key of the main block, thus keypad keys send the bytes of the main keys.
 - The foreground program of a shell session (the protocol has no such field: a row shows the program of the command, and the tool that an adapter or the daemon reports), the shell chips and the team roster of the tab bar, the hover actions of a row, the tooltips, the expanded rail, the motion of a Group that opens, child rows of an agent, the compact density.
 - A session that the CLI starts or ends outside the client appears or goes away only at the next event of the host: the protocol has no event for it (nomux-sh/proto#23).
-- A lost connection to the daemon shows a message instead of the last screen (#4). No list of the sessions that need you across all Projects (#2), no notifications (#3).
 
 ## Install
 
@@ -110,7 +112,7 @@ nomux ext rm nomux.agent-claude
 
 ### A daemon of a different version
 
-The client and the daemon agree on a protocol version when they connect. Version 0.1.0 has the core of nomux 0.5.0 with the query replies of the holder (a revision of `main` after the tag `v0.5.0`).
+The client and the daemon agree on a protocol version when they connect. This version has the core of nomux 0.5.0 with the query replies of the holder (a revision of `main` after the tag `v0.5.0`).
 
 - If a daemon of nomux 0.5.0 or later already runs (for example from Homebrew or `cargo install`), the client uses it, and the client and your terminal show the same sessions.
 - If the running daemon and the client have no common protocol version, the window shows the message of the daemon and the command that stops it: `nomux daemon stop`. The sessions continue without the daemon. Open the client again: it starts its own `nomuxd`.
