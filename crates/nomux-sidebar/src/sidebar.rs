@@ -117,7 +117,7 @@ impl SidebarView {
         let header = content.map(|content| Header {
             title: content.title.clone(),
             needs_you: content.needs_you,
-            empty: content.rows.is_empty(),
+            empty: content.rows.is_empty() && content.worktrees.is_empty(),
         });
         let mut changed = header != self.header;
         self.header = header;
