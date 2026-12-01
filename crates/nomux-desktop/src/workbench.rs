@@ -22,11 +22,13 @@ use nomux_desktop_model::menu::{MenuCommand, MenuEntry, MenuTarget};
 use nomux_desktop_model::motion::{MotionContext, working_step};
 use nomux_desktop_model::notification::{Notifier, Viewing};
 use nomux_desktop_model::rail::TileTarget;
-use nomux_desktop_model::{HostState, ProjectView, Selection, rail, sidebar};
+use nomux_desktop_model::sidebar::sidebar_with_unset_tools;
+use nomux_desktop_model::{HostState, ProjectView, Selection, rail};
 use nomux_desktop_theme::{ColorToken, DesktopTheme, DurationToken, LengthToken, TextStyle};
 use nomux_sidebar::{ClickHandler, ContextHandler, RailHandlers, RailView, SidebarView};
 use tokio::sync::mpsc::UnboundedReceiver;
 
+use crate::agent_onboarding::{AgentOnboarding, Changed as OnboardingChanged};
 use crate::host_connection::{HostConnection, HostRequest, HostUpdate};
 use crate::measure::Measurement;
 use crate::rename_dialog::RenameDialog;
@@ -38,7 +40,7 @@ use crate::{
     About, ActivateLastTab, ActivateTab1, ActivateTab2, ActivateTab3, ActivateTab4, ActivateTab5,
     ActivateTab6, ActivateTab7, ActivateTab8, AddProject, CheckForUpdates, CloseTab,
     JumpToAttention, Minimize, MoveTabLeft, MoveTabRight, NewSession, NewSessionInProject, NextTab,
-    PreviousTab, ToggleSidebar, Zoom, about,
+    PreviousTab, SetUpAgentStatus, ToggleSidebar, Zoom, about,
 };
 use crate::{settings, title_bar};
 
@@ -88,6 +90,7 @@ pub struct Workbench {
     notifier: Notifier,
     rail: Entity<RailView>,
     sidebar: Entity<SidebarView>,
+    onboarding: Entity<AgentOnboarding>,
     tabs: TerminalTabs,
     /// `true` while the window shows the title bar line of a transparent
     /// title bar.
@@ -150,7 +153,15 @@ impl Workbench {
                 }
             }
         });
+        let onboarding = cx.new(|cx| AgentOnboarding::new(theme_of(appearance, window), cx));
         let subscriptions = vec![
+            cx.subscribe_in(
+                &onboarding,
+                window,
+                |workbench, _, event: &OnboardingChanged, window, cx| {
+                    workbench.onboarding_changed(event, window, cx);
+                },
+            ),
             cx.observe_window_appearance(window, |workbench, window, cx| {
                 workbench.follow_appearance(window, cx);
             }),
@@ -179,6 +190,12 @@ impl Workbench {
         let on_add: ClickHandler<()> = Self::handler(cx, |workbench, (): &(), window, cx| {
             workbench.choose_project_folder(window, cx);
         });
+        let on_status_off: ClickHandler<String> =
+            Self::handler(cx, |workbench, program: &String, window, cx| {
+                workbench
+                    .onboarding
+                    .update(cx, |onboarding, cx| onboarding.open(program, window, cx));
+            });
         let on_choose: ClickHandler<MenuCommand> =
             Self::handler(cx, |workbench, command: &MenuCommand, window, cx| {
                 workbench.run_command(command.clone(), window, cx);
@@ -221,10 +238,12 @@ impl Workbench {
                 RailView::new(theme, handlers)
             }),
             sidebar: cx.new(|cx| {
-                let mut sidebar = SidebarView::new(theme, on_row, on_new, on_context);
+                let mut sidebar = SidebarView::new(theme, on_row, on_new, on_context)
+                    .with_status_off(on_status_off);
                 sidebar.set_header_start(header_start, cx);
                 sidebar
             }),
+            onboarding,
             tabs,
             title_bar_shown,
             loaded: false,
@@ -244,6 +263,34 @@ impl Workbench {
             measurement,
             _tasks: vec![updates_task, ages_task],
             _subscriptions: subscriptions,
+        }
+    }
+
+    /// The setup of an agent tool changed: the rows show their hints again,
+    /// and a closed dialog gives the focus back.
+    fn onboarding_changed(
+        &mut self,
+        event: &OnboardingChanged,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.refresh(window, cx);
+        if event.dialog_closed {
+            let focus = self
+                .tabs
+                .active_terminal()
+                .map_or_else(|| self.focus.clone(), |terminal| terminal.focus_handle(cx));
+            window.focus(&focus, cx);
+        }
+    }
+
+    /// The menu item: opens the setup of the first tool whose status is not
+    /// set up.
+    fn set_up_agent_status(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let first = self.onboarding.read(cx).unset_programs().first().copied();
+        if let Some(program) = first {
+            self.onboarding
+                .update(cx, |onboarding, cx| onboarding.open(program, window, cx));
         }
     }
 
@@ -313,7 +360,10 @@ impl Workbench {
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.tabs
             .sync(&self.host, self.home.as_deref(), self.theme, window, cx);
-        if self.tabs.active_terminal().is_none() && self.rename.is_none() {
+        if self.tabs.active_terminal().is_none()
+            && self.rename.is_none()
+            && !self.onboarding.read(cx).dialog_is_open()
+        {
             window.focus(&self.focus, cx);
         }
         self.sync_selection();
@@ -321,12 +371,14 @@ impl Workbench {
         self.update_notice
             .update(cx, |notice, _| notice.set_session_count(sessions));
         let tiles = rail::rail(&self.host, &self.selection);
-        let content = sidebar::sidebar(
+        let unset_tools = self.onboarding.read(cx).unset_programs();
+        let content = sidebar_with_unset_tools(
             &self.host,
             &self.selection,
             self.tabs.tabs(),
             now_ms(),
             self.home.as_deref(),
+            &unset_tools,
         );
         self.rail.update(cx, |rail, cx| rail.set_tiles(tiles, cx));
         self.sidebar
@@ -387,6 +439,8 @@ impl Workbench {
         self.tabs.set_theme(theme, cx);
         self.update_notice
             .update(cx, |notice, cx| notice.set_theme(theme, cx));
+        self.onboarding
+            .update(cx, |onboarding, cx| onboarding.set_theme(theme, cx));
         cx.notify();
     }
 
@@ -398,6 +452,8 @@ impl Workbench {
                 if !self.loaded {
                     self.loaded = true;
                     self.open_first_tabs();
+                    self.onboarding
+                        .update(cx, |onboarding, cx| onboarding.start(window, cx));
                 }
                 if let Some(id) = self.created_session.take() {
                     if self.host.session(&id).is_some() {
@@ -906,6 +962,9 @@ impl Render for Workbench {
                     workbench.choose_project_for_session(window, cx);
                 }),
             )
+            .on_action(cx.listener(|workbench, _: &SetUpAgentStatus, window, cx| {
+                workbench.set_up_agent_status(window, cx);
+            }))
             .on_action(cx.listener(|workbench, _: &ToggleSidebar, _, cx| {
                 workbench.sidebar_visible = !workbench.sidebar_visible;
                 cx.notify();
@@ -923,5 +982,10 @@ impl Render for Workbench {
             .child(self.main_column(cx))
             .children(self.context_menu_element())
             .children(self.rename.clone())
+            .child(self.onboarding.clone())
     }
+}
+
+fn theme_of(appearance: Appearance, window: &Window) -> DesktopTheme {
+    DesktopTheme::for_appearance(is_dark(appearance, window.appearance()))
 }

@@ -90,6 +90,23 @@ The app asks GitHub for a newer release when it starts, then at most one time in
 updates.check = off
 ```
 
+### Show the status of Claude Code
+
+If the app finds `claude` and the status of Claude Code is not set up, the bottom of the sidebar shows "Show Claude Code status". A session that runs `claude` without a status shows the hint "Status off" on its row. Both open the same steps:
+
+1. The introduction says what nomux adds: the adapter `nomux.agent-claude` (it comes in the app and adds about 0.5 MB). It may read the hook events of Claude Code and report the status of its sessions. It reads no file, starts no program and opens no network connection.
+2. Continue installs the adapter, and the app shows the change to `~/.claude/settings.json` as a diff. Nothing is written yet.
+3. Apply (or Enter) writes exactly that diff. Cancel (or Escape) writes nothing.
+
+"Not now" hides the line for that tool, also after a restart. The hint on the rows stays, and so does the menu item File > Show Agent Status...
+
+Claude Code starts `nomux` for each hook, thus `nomux` must be in a directory of your `PATH` (see the link above). To remove the setup:
+
+```sh
+nomux hooks uninstall claude --apply
+nomux ext rm nomux.agent-claude
+```
+
 ### A daemon of a different version
 
 The client and the daemon agree on a protocol version when they connect. Version 0.1.0 has the core of nomux 0.5.0 with the query replies of the holder (a revision of `main` after the tag `v0.5.0`).

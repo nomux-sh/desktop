@@ -119,6 +119,18 @@ The list at the top of the sidebar shows the sessions of all Projects that need 
 
 Ctrl-J is a line feed for the program in a terminal, thus Linux uses Ctrl-Shift-J.
 
+## Agent onboarding
+
+`nomux-desktop-model::agent_onboarding` has the list of agent tools (`AGENT_TOOLS`, one entry for each tool), what the client found about each (`ToolFacts`), the saved "Not now" (`Dismissed`) and the steps (`Flow`): introduction, work, review of the change, failure. The window shows a quiet line "Show Claude Code status" for a tool that is found and not set up; the sidebar model gives a row the hint `status_off` when its session runs the program of such a tool without a status report.
+
+`nomux-desktop/src/agent_onboarding` has the view and a thread of its own, with its own connection to the daemon: `HostConnection` does not know the setup. The thread:
+
+- finds the program in the `PATH` and in a short list of usual directories (a window started from the desktop has a short `PATH`), asks the host for the extensions and for the plan of the hooks, and reports `ToolFacts`;
+- installs the adapter from the package in the app (`extensions/<package>` next to the binary, or `Contents/Resources/extensions` in `nomux.app`) with the permissions of its manifest, and refuses a package that asks for a directory, a program or the network;
+- asks the adapter for the install plan and builds the change with `plan_hook_install`. It keeps the change and shows its diff. Apply writes that change, thus the file gets what the user read. Nothing is written to the settings file of the tool before Apply.
+
+`tools/package/bundled-extensions.txt` pins the adapter archives by version and SHA-256; `tools/package/fetch-extensions.sh` downloads and checks them when the app or the Linux archive is built.
+
 ## Notifications
 
 `nomux-desktop-model::notification::Notifier` decides for each event of the host if a system notification shows. It is a pure function of the event, the state of the host, what the user looks at, and the last state that it saw for each session. The `Workbench` calls it for each event and posts the result with GPUI.

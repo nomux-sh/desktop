@@ -9,6 +9,7 @@
 //! - [`open_window`]: opens the window, as the binary does.
 
 mod about;
+mod agent_onboarding;
 mod app_menu;
 mod attach;
 #[cfg(feature = "frame-capture")]
@@ -103,7 +104,10 @@ actions!(
         ActivateLastTab,
         /// Opens the tab of the next session that needs the user, in any
         /// Project.
-        JumpToAttention
+        JumpToAttention,
+        /// Opens the setup of the status of the first agent tool that has
+        /// none.
+        SetUpAgentStatus
     ]
 );
 
