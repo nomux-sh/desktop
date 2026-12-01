@@ -12,7 +12,9 @@ use nomux_client::{
     AgentRun, AgentState, AgentStatus, AgentTree, EventBody, HostEvent, Node, NodeKind, Session,
     SessionState, Sourced, StatusSource, Workspace, WorkspaceChange, WorkspaceTree,
 };
-use nomux_desktop_model::{HostState, ProjectView, Selection, Tabs, sidebar};
+use nomux_desktop_model::{
+    HostId, HostState, Hosts, ProjectView, Selection, SessionRef, Tabs, sidebar,
+};
 use nomux_desktop_theme::DesktopTheme;
 use nomux_sidebar::SidebarView;
 
@@ -82,7 +84,12 @@ fn event(body: EventBody) -> HostEvent {
 }
 
 /// One Project, `web`, with the sessions `a`, `b` and `c`.
-fn host() -> (HostState, Selection) {
+/// The state of the only host, to change it.
+fn local(hosts: &mut Hosts) -> &mut HostState {
+    &mut hosts.get_mut(&HostId::Local).expect("the local host").state
+}
+
+fn host() -> (Hosts, Selection) {
     let node = Node {
         id: "web".to_owned(),
         parent_id: None,
@@ -101,15 +108,21 @@ fn host() -> (HostState, Selection) {
         runs: vec![run("c", AgentState::Working, None)],
         attention: None,
     });
+    let mut hosts = Hosts::default();
+    local(&mut hosts).clone_from(&host);
     let mut selection = Selection::default();
-    selection.select_project(ProjectView::Project("web".to_owned()), &host);
-    (host, selection)
+    selection.select_project(
+        HostId::Local,
+        ProjectView::Project("web".to_owned()),
+        &hosts,
+    );
+    (hosts, selection)
 }
 
 /// Gives the sidebar the content of `host` with the open `tabs`, draws a
 /// frame and returns the paints of each row.
 fn show_with_tabs(
-    host: &HostState,
+    host: &Hosts,
     selection: &Selection,
     tabs: &Tabs,
     view: &Entity<SidebarView>,
@@ -122,7 +135,7 @@ fn show_with_tabs(
 
 /// The same, with no open tab.
 fn show(
-    host: &HostState,
+    host: &Hosts,
     selection: &Selection,
     view: &Entity<SidebarView>,
     cx: &mut VisualTestContext,
@@ -168,11 +181,11 @@ fn a_row_paints_again_only_when_its_values_change(cx: &mut TestAppContext) {
     assert_eq!(paints(&first), [1, 1, 1]);
 
     // A load of the same sessions changes no row.
-    host.set_sessions(vec![session("a"), session("b"), session("c")]);
+    local(&mut host).set_sessions(vec![session("a"), session("b"), session("c")]);
     assert_eq!(paints(&show(&host, &selection, &sidebar, cx)), [1, 1, 1]);
 
     // A new message of `c`: only `c` paints.
-    host.apply_event(&event(EventBody::AgentRunChanged(Box::new(run(
+    local(&mut host).apply_event(&event(EventBody::AgentRunChanged(Box::new(run(
         "c",
         AgentState::Working,
         Some("running the tests"),
@@ -180,7 +193,7 @@ fn a_row_paints_again_only_when_its_values_change(cx: &mut TestAppContext) {
     assert_eq!(paints(&show(&host, &selection, &sidebar, cx)), [1, 1, 2]);
 
     // A rename of the Project changes the header, not the rows.
-    host.apply_event(&event(EventBody::WorkspaceChanged {
+    local(&mut host).apply_event(&event(EventBody::WorkspaceChanged {
         revision: 2,
         change: WorkspaceChange::Renamed {
             id: "web".to_owned(),
@@ -230,7 +243,7 @@ fn the_attention_list_paints_only_what_changes_and_hides_when_empty(cx: &mut Tes
     assert_eq!(attention_paints(&sidebar, cx), [("c".to_owned(), 1)]);
 
     // A new message of `c` paints its two rows and no other row.
-    host.apply_event(&event(EventBody::AgentRunChanged(Box::new(run(
+    local(&mut host).apply_event(&event(EventBody::AgentRunChanged(Box::new(run(
         "c",
         AgentState::Working,
         Some("running the tests"),
@@ -246,7 +259,7 @@ fn the_attention_list_paints_only_what_changes_and_hides_when_empty(cx: &mut Tes
     // `c` is done and seen: the list is empty, the section goes away.
     let mut done = run("c", AgentState::Done, None);
     done.status.seen = true;
-    host.apply_event(&event(EventBody::AgentRunChanged(Box::new(done))));
+    local(&mut host).apply_event(&event(EventBody::AgentRunChanged(Box::new(done))));
     show(&host, &selection, &sidebar, cx);
     assert!(attention_paints(&sidebar, cx).is_empty());
 }
@@ -272,7 +285,7 @@ fn opening_and_closing_a_tab_paints_only_its_row(cx: &mut TestAppContext) {
     );
 
     // The row `b` gets the mark of an open tab: only `b` paints.
-    tabs.open("b");
+    tabs.open(&SessionRef::local("b"));
     assert_eq!(
         paints(&show_with_tabs(&host, &selection, &tabs, &sidebar, cx)),
         [1, 2, 1]
@@ -285,7 +298,7 @@ fn opening_and_closing_a_tab_paints_only_its_row(cx: &mut TestAppContext) {
     );
 
     // The tab closes: only `b` paints, and the mark is gone.
-    tabs.close("b");
+    tabs.close(&SessionRef::local("b"));
     assert_eq!(
         paints(&show_with_tabs(&host, &selection, &tabs, &sidebar, cx)),
         [1, 3, 1]
@@ -321,14 +334,14 @@ fn worktree(path: &str) -> nomux_client::Worktree {
 
 /// The sessions `a` and `b` in the worktree `one`, `c` in the worktree
 /// `two`.
-fn host_with_worktrees() -> (HostState, Selection) {
+fn host_with_worktrees() -> (Hosts, Selection) {
     let (mut host, selection) = host();
     let mut sessions = vec![session("a"), session("b"), session("c")];
     sessions[0].working_directory = Some(PathBuf::from("/home/user/web/one"));
     sessions[1].working_directory = Some(PathBuf::from("/home/user/web/one/src"));
     sessions[2].working_directory = Some(PathBuf::from("/home/user/web/two"));
-    host.set_sessions(sessions);
-    host.set_worktrees(vec![nomux_client::ProjectWorktrees {
+    local(&mut host).set_sessions(sessions);
+    local(&mut host).set_worktrees(vec![nomux_client::ProjectWorktrees {
         project_id: "web".to_owned(),
         unavailable_reason: None,
         base_branch: None,
@@ -375,7 +388,7 @@ fn closing_and_opening_a_worktree_paints_only_its_row(cx: &mut TestAppContext) {
 
     // `two` closes: its row paints and `c` goes. The rows above do not move
     // and do not paint.
-    selection.toggle_worktree("/home/user/web/two");
+    selection.toggle_worktree(&HostId::Local, "/home/user/web/two");
     assert_eq!(paints(&show(&host, &selection, &sidebar, cx)), [1, 1]);
     assert_eq!(worktree_paints(&sidebar, cx), [1, 2]);
 
@@ -385,7 +398,7 @@ fn closing_and_opening_a_worktree_paints_only_its_row(cx: &mut TestAppContext) {
 
     // `two` opens: its row paints and `c` comes back; the rows above do not
     // paint.
-    selection.toggle_worktree("/home/user/web/two");
+    selection.toggle_worktree(&HostId::Local, "/home/user/web/two");
     assert_eq!(paints(&show(&host, &selection, &sidebar, cx)), [1, 1, 1]);
     assert_eq!(worktree_paints(&sidebar, cx), [1, 3]);
 }

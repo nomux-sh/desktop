@@ -2,6 +2,9 @@
 //!
 //! - A dropped connection is [`Link::Down`]: the client shows the reason and
 //!   sends no keys. The keys typed while down are dropped, not queued.
+//! - A connection that cannot be made, and that a new attempt does not
+//!   change (an unknown host key, a refused key), is [`Link::Blocked`]: the
+//!   client waits for the user.
 //! - A down link is tried again with [`RetryBackoff`]: 1 s, 2 s, 5 s, then
 //!   each 10 s.
 //! - A gap of the clock longer than [`WAKE_GAP`] means that the system slept:
@@ -25,10 +28,18 @@ pub const WAKE_GAP: Duration = Duration::from_secs(5);
 pub enum Link {
     /// The client has a connection to the daemon.
     Up,
+    /// The first connection of a remote host is on its way.
+    Connecting,
     /// The connection dropped or cannot be made. `reason` is in English for
-    /// the user.
+    /// the user. The client tries again by itself.
     Down {
         /// Why the connection is down.
+        reason: String,
+    },
+    /// The connection cannot be made, and the same attempt gives the same
+    /// result. The client tries again only when the user asks.
+    Blocked {
+        /// Why the connection is not made, in English for the user.
         reason: String,
     },
 }

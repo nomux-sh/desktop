@@ -8,7 +8,7 @@ use nomux_client::{
 };
 use nomux_desktop_model::sidebar::sidebar;
 use nomux_desktop_model::tree::{owner, place};
-use nomux_desktop_model::{GlyphState, HostState, ProjectView, Selection, Tabs};
+use nomux_desktop_model::{GlyphState, HostId, HostState, ProjectView, Selection, Tabs};
 
 const NOW_MS: u64 = 1_000_000;
 // The Project directory is `/home/user/acme-web`. The linked worktree
@@ -63,7 +63,7 @@ fn listed(worktrees: Vec<Worktree>) -> Vec<ProjectWorktrees> {
 }
 
 fn host_with(worktrees: Vec<Worktree>) -> HostState {
-    let mut host = sample::host(
+    let mut host = sample::host_state(
         vec![
             sample::session("m", MAIN, "bash", SessionState::Running),
             sample::session("l", &format!("{LINKED}/src"), "bash", SessionState::Running),
@@ -78,7 +78,11 @@ fn host_with(worktrees: Vec<Worktree>) -> HostState {
 
 fn selection(host: &HostState) -> Selection {
     let mut selection = Selection::default();
-    selection.select_project(ProjectView::Project("web".to_owned()), host);
+    selection.select_project(
+        HostId::Local,
+        ProjectView::Project("web".to_owned()),
+        &sample::local(host.clone()),
+    );
     selection
 }
 
@@ -117,8 +121,14 @@ fn a_session_of_a_removed_worktree_goes_to_its_parent_worktree_or_the_project() 
 #[test]
 fn the_sidebar_shows_a_row_for_each_worktree_and_the_sessions_below_it() {
     let host = host_with(three());
-    let content = sidebar(&host, &selection(&host), &Tabs::default(), NOW_MS, None)
-        .expect("a selected Project");
+    let content = sidebar(
+        &sample::local(host.clone()),
+        &selection(&host),
+        &Tabs::default(),
+        NOW_MS,
+        None,
+    )
+    .expect("a selected Project");
     let names: Vec<(&str, Option<&str>)> = content
         .worktrees
         .iter()
@@ -153,10 +163,16 @@ fn the_sidebar_shows_a_row_for_each_worktree_and_the_sessions_below_it() {
 fn a_closed_worktree_hides_its_sessions_and_shows_the_most_urgent_state_and_the_count() {
     let host = host_with(three());
     let mut selection = selection(&host);
-    selection.toggle_worktree(LINKED);
-    selection.toggle_worktree(MAIN);
-    let content =
-        sidebar(&host, &selection, &Tabs::default(), NOW_MS, None).expect("a selected Project");
+    selection.toggle_worktree(&HostId::Local, LINKED);
+    selection.toggle_worktree(&HostId::Local, MAIN);
+    let content = sidebar(
+        &sample::local(host.clone()),
+        &selection,
+        &Tabs::default(),
+        NOW_MS,
+        None,
+    )
+    .expect("a selected Project");
     let ids: Vec<&str> = content.rows.iter().map(|r| r.session_id.as_str()).collect();
     assert_eq!(ids, ["x", "o"]);
     let closed: Vec<_> = content.worktrees.iter().map(|row| row.closed).collect();
@@ -170,16 +186,22 @@ fn a_closed_worktree_hides_its_sessions_and_shows_the_most_urgent_state_and_the_
     );
     // The header counts a session that a closed worktree hides.
     assert_eq!(content.needs_you, 1);
-    selection.toggle_worktree(LINKED);
-    assert!(selection.is_worktree_open(LINKED));
+    selection.toggle_worktree(&HostId::Local, LINKED);
+    assert!(selection.is_worktree_open(&HostId::Local, LINKED));
 }
 
 #[test]
 fn a_project_with_one_worktree_or_none_has_no_worktree_row() {
     for worktrees in [vec![], vec![worktree(MAIN, "main", true)]] {
         let host = host_with(worktrees);
-        let content = sidebar(&host, &selection(&host), &Tabs::default(), NOW_MS, None)
-            .expect("a selected Project");
+        let content = sidebar(
+            &sample::local(host.clone()),
+            &selection(&host),
+            &Tabs::default(),
+            NOW_MS,
+            None,
+        )
+        .expect("a selected Project");
         assert!(content.worktrees.is_empty());
         // `o` is in a worktree outside the Project that the daemon did not list.
         assert_eq!(content.rows.len(), 3);
@@ -208,8 +230,14 @@ fn a_dirty_worktree_and_a_detached_head_show_in_the_row() {
     let mut detached = worktree(OTHER, "checkout", false);
     detached.branch = None;
     let host = host_with(vec![worktree(MAIN, "main", true), dirty, detached]);
-    let content = sidebar(&host, &selection(&host), &Tabs::default(), NOW_MS, None)
-        .expect("a selected Project");
+    let content = sidebar(
+        &sample::local(host.clone()),
+        &selection(&host),
+        &Tabs::default(),
+        NOW_MS,
+        None,
+    )
+    .expect("a selected Project");
     let rows = &content.worktrees;
     assert_eq!((rows[0].changed, rows[1].changed), (false, true));
     assert_eq!(rows[2].branch, None);

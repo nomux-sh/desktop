@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use nomux_client::NodeKind;
 
 use crate::host_state::HostState;
+use crate::hosts::{HostId, Hosts};
 
 /// What the sidebar shows: the sessions of one Project, or the sessions that
 /// have no Project.
@@ -27,64 +28,85 @@ impl ProjectView {
     }
 }
 
-/// The selected Project, the selected session, the open Groups of the rail
-/// and the closed worktrees of the sidebar.
+/// The selected host, its selected Project, the selected session, the open
+/// Groups of the rail and the closed worktrees of the sidebar.
 #[derive(Debug, Clone, Default)]
 pub struct Selection {
+    host: HostId,
     project: Option<ProjectView>,
     session: Option<String>,
-    open_groups: HashSet<String>,
-    closed_worktrees: HashSet<String>,
+    open_groups: HashSet<(HostId, String)>,
+    closed_worktrees: HashSet<(HostId, String)>,
 }
 
 impl Selection {
+    /// The host whose Project the sidebar shows.
+    #[must_use]
+    pub fn host(&self) -> &HostId {
+        &self.host
+    }
+
     /// The Project that the sidebar shows.
     #[must_use]
     pub fn project(&self) -> Option<&ProjectView> {
         self.project.as_ref()
     }
 
-    /// The session that the terminal tab shows.
+    /// The session of the selected host that the terminal tab shows.
     #[must_use]
     pub fn session(&self) -> Option<&str> {
         self.session.as_deref()
     }
 
-    /// `true` if the Group `id` is open in the rail.
+    /// `true` if the Project `view` of `host` is the selected one.
     #[must_use]
-    pub fn is_open(&self, group_id: &str) -> bool {
-        self.open_groups.contains(group_id)
+    pub fn is_project_selected(&self, host: &HostId, view: &ProjectView) -> bool {
+        &self.host == host && self.project.as_ref() == Some(view)
+    }
+
+    /// `true` if the Group `group_id` of `host` is open in the rail.
+    #[must_use]
+    pub fn is_open(&self, host: &HostId, group_id: &str) -> bool {
+        self.open_groups
+            .contains(&(host.clone(), group_id.to_owned()))
     }
 
     /// Opens a closed Group and closes an open Group. The Groups in it keep
     /// their state.
-    pub fn toggle_group(&mut self, group_id: &str) {
-        if !self.open_groups.remove(group_id) {
-            self.open_groups.insert(group_id.to_owned());
-        }
+    pub fn toggle_group(&mut self, host: &HostId, group_id: &str) {
+        toggle(&mut self.open_groups, host, group_id);
     }
 
     /// `true` unless the user closed the worktree with this path.
     #[must_use]
-    pub fn is_worktree_open(&self, path: &str) -> bool {
-        !self.closed_worktrees.contains(path)
+    pub fn is_worktree_open(&self, host: &HostId, path: &str) -> bool {
+        !self
+            .closed_worktrees
+            .contains(&(host.clone(), path.to_owned()))
     }
 
     /// Closes an open worktree and opens a closed one.
-    pub fn toggle_worktree(&mut self, path: &str) {
-        if !self.closed_worktrees.remove(path) {
-            self.closed_worktrees.insert(path.to_owned());
-        }
+    pub fn toggle_worktree(&mut self, host: &HostId, path: &str) {
+        toggle(&mut self.closed_worktrees, host, path);
     }
 
     /// Shows a Project in the sidebar and selects its first session.
-    pub fn select_project(&mut self, view: ProjectView, host: &HostState) {
-        if self.project.as_ref() == Some(&view) {
+    pub fn select_project(&mut self, host: HostId, view: ProjectView, hosts: &Hosts) {
+        if self.is_project_selected(&host, &view) {
             return;
         }
         self.session = None;
+        self.host = host;
         self.project = Some(view);
-        self.reconcile(host);
+        self.reconcile(hosts);
+    }
+
+    /// Shows a host: its first Project with sessions, if it has one.
+    pub fn select_host(&mut self, host: HostId, hosts: &Hosts) {
+        self.host = host;
+        self.project = None;
+        self.session = None;
+        self.reconcile(hosts);
     }
 
     /// Selects a session of the shown Project.
@@ -97,33 +119,47 @@ impl Selection {
         self.session = None;
     }
 
-    /// Makes the selection agree with the state of the host: a removed
-    /// Project or session is not selected, and when nothing is selected, the
-    /// first Project with sessions and its first session are.
-    pub fn reconcile(&mut self, host: &HostState) {
+    /// Makes the selection agree with the state of the hosts: a removed
+    /// host, Project or session is not selected, and when nothing is
+    /// selected, the first Project with sessions and its first session are.
+    pub fn reconcile(&mut self, hosts: &Hosts) {
+        let Some(state) = hosts.state(&self.host) else {
+            self.host = HostId::Local;
+            self.project = None;
+            self.session = None;
+            return self.reconcile(hosts);
+        };
         if self
             .project
             .as_ref()
-            .is_some_and(|view| !exists(view, host))
+            .is_some_and(|view| !exists(view, state))
         {
             self.project = None;
         }
         if self.project.is_none() {
-            self.project = default_project(host);
+            self.project = default_project(state);
         }
         let Some(view) = &self.project else {
             self.session = None;
             return;
         };
         let session_is_shown = self.session.as_deref().is_some_and(|id| {
-            host.session(id)
-                .is_some_and(|session| host.project_of(session) == view.project_id())
+            state
+                .session(id)
+                .is_some_and(|session| state.project_of(session) == view.project_id())
         });
         if !session_is_shown {
-            self.session = crate::sidebar::ordered_sessions(host, view)
+            self.session = crate::sidebar::ordered_sessions(state, view)
                 .first()
                 .map(|session| session.id.clone());
         }
+    }
+}
+
+fn toggle(set: &mut HashSet<(HostId, String)>, host: &HostId, name: &str) {
+    let key = (host.clone(), name.to_owned());
+    if !set.remove(&key) {
+        set.insert(key);
     }
 }
 

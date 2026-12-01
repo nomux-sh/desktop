@@ -15,6 +15,7 @@ use crate::age::format_age;
 use crate::attention::attention;
 use crate::glyph_state::GlyphState;
 use crate::host_state::HostState;
+use crate::hosts::{HostId, Hosts, SessionRef};
 use crate::onboarding::agent_tool;
 use crate::selection::{ProjectView, Selection};
 use crate::tabs::Tabs;
@@ -52,6 +53,8 @@ pub enum SessionKind {
 /// One worktree row: two lines, the name and the branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorktreeRow {
+    /// The host of the worktree.
+    pub host: HostId,
     /// The path of the worktree: its identity.
     pub path: String,
     /// The name: the last component of the path.
@@ -81,6 +84,8 @@ impl WorktreeRow {
 /// One Session row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionRow {
+    /// The host of the session.
+    pub host: HostId,
     /// The session identifier.
     pub session_id: String,
     /// The tree level of the row: 0 for a session that is in no worktree
@@ -112,6 +117,12 @@ pub struct SessionRow {
 }
 
 impl SessionRow {
+    /// The session of the row, with its host.
+    #[must_use]
+    pub fn session_ref(&self) -> SessionRef {
+        SessionRef::on(self.host.clone(), &self.session_id)
+    }
+
     /// `true` if the row shows the working glyph: the glyph turns.
     #[must_use]
     pub fn animates(&self) -> bool {
@@ -131,34 +142,37 @@ pub const UNASSIGNED_TITLE: &str = "No project";
 /// open tab.
 #[must_use]
 pub fn sidebar(
-    host: &HostState,
+    hosts: &Hosts,
     selection: &Selection,
     tabs: &Tabs,
     now_ms: u64,
     home: Option<&Path>,
 ) -> Option<SidebarContent> {
-    sidebar_with_unset_tools(host, selection, tabs, now_ms, home, &[])
+    sidebar_with_unset_tools(hosts, selection, tabs, now_ms, home, &[])
 }
 
 /// Like [`sidebar`]. A row of a session that runs one of the programs
 /// `unset_tools` without a status report has the hint `status_off`.
 #[must_use]
 pub fn sidebar_with_unset_tools(
-    host: &HostState,
+    hosts: &Hosts,
     selection: &Selection,
     tabs: &Tabs,
     now_ms: u64,
     home: Option<&Path>,
     unset_tools: &[&str],
 ) -> Option<SidebarContent> {
+    let host_id = selection.host();
+    let host = hosts.state(host_id)?;
     let view = selection.project()?;
     let title = match view {
         ProjectView::Project(id) => host.workspace().tree.get(id)?.name.clone(),
         ProjectView::Unassigned => UNASSIGNED_TITLE.to_owned(),
     };
     let context = RowContext {
+        host: host_id,
         now_ms,
-        home,
+        home: home.filter(|_| host_id.is_local()),
         selection,
         tabs,
         unset_tools,
@@ -183,16 +197,7 @@ pub fn sidebar_with_unset_tools(
         needs_you,
         worktrees: worktree_rows,
         rows,
-        attention: attention_rows(
-            host,
-            &RowContext {
-                now_ms,
-                home,
-                selection: &Selection::default(),
-                tabs,
-                unset_tools,
-            },
-        ),
+        attention: attention_rows(hosts, now_ms, home, tabs, unset_tools),
     })
 }
 
@@ -217,9 +222,11 @@ fn tree_rows(
         .collect();
     let mut worktree_rows = Vec::with_capacity(worktrees.len());
     for (worktree, held) in worktrees.iter().zip(&placement.held) {
-        let open = context.selection.is_worktree_open(&worktree.path);
+        let open = context
+            .selection
+            .is_worktree_open(context.host, &worktree.path);
         let held_rows = flat_rows(host, held, context);
-        worktree_rows.push(worktree_row(worktree, open, &held_rows));
+        worktree_rows.push(worktree_row(context.host, worktree, open, &held_rows));
         if open {
             rows.extend(held_rows.into_iter().map(|row| SessionRow {
                 worktree: Some(worktree.path.clone()),
@@ -230,13 +237,19 @@ fn tree_rows(
     (worktree_rows, rows)
 }
 
-fn worktree_row(worktree: &Worktree, open: bool, held: &[SessionRow]) -> WorktreeRow {
+fn worktree_row(
+    host: &HostId,
+    worktree: &Worktree,
+    open: bool,
+    held: &[SessionRow],
+) -> WorktreeRow {
     let closed = if open {
         None
     } else {
         GlyphState::most_urgent(held.iter().map(|row| row.state)).map(|state| (state, held.len()))
     };
     WorktreeRow {
+        host: host.clone(),
         path: worktree.path.clone(),
         name: Path::new(&worktree.path).file_name().map_or_else(
             || worktree.path.clone(),
@@ -252,12 +265,33 @@ fn worktree_row(worktree: &Worktree, open: bool, held: &[SessionRow]) -> Worktre
 /// The rows of the attention list, in its order. A row has the anatomy of a
 /// Session row: the specification has no Project name in a row. No row is
 /// selected: the selection is in the tree below.
-fn attention_rows(host: &HostState, context: &RowContext<'_>) -> Vec<SessionRow> {
-    attention(host)
+fn attention_rows(
+    hosts: &Hosts,
+    now_ms: u64,
+    home: Option<&Path>,
+    tabs: &Tabs,
+    unset_tools: &[&str],
+) -> Vec<SessionRow> {
+    let no_selection = Selection::default();
+    attention(hosts)
         .iter()
         .filter_map(|item| {
-            let session = host.session(&item.session_id)?;
-            Some(session_row(session, host.run(&session.id), context))
+            let host_id = &item.session.host;
+            let host = hosts.state(host_id)?;
+            let session = host.session(&item.session.id)?;
+            let context = RowContext {
+                host: host_id,
+                now_ms,
+                home: home.filter(|_| host_id.is_local()),
+                selection: &no_selection,
+                tabs,
+                unset_tools,
+            };
+            let mut row = session_row(session, host.run(&session.id), &context);
+            if let HostId::Remote(destination) = host_id {
+                row.name = format!("{} · {destination}", row.name);
+            }
+            Some(row)
         })
         .collect()
 }
@@ -278,6 +312,7 @@ pub fn ordered_sessions<'a>(host: &'a HostState, view: &'a ProjectView) -> Vec<&
 }
 
 struct RowContext<'a> {
+    host: &'a HostId,
     now_ms: u64,
     home: Option<&'a Path>,
     selection: &'a Selection,
@@ -320,6 +355,7 @@ fn session_row(session: &Session, run: Option<&AgentRun>, context: &RowContext<'
         (most_urgent, run.children.len())
     });
     SessionRow {
+        host: context.host.clone(),
         session_id: session.id.clone(),
         level: 1,
         worktree: None,
@@ -331,8 +367,12 @@ fn session_row(session: &Session, run: Option<&AgentRun>, context: &RowContext<'
         age: session
             .started_at
             .map(|started_at| format_age(started_at.saturating_mul(1000), context.now_ms)),
-        selected: context.selection.session() == Some(session.id.as_str()),
-        has_tab: context.tabs.sessions().contains(&session.id),
+        selected: context.selection.host() == context.host
+            && context.selection.session() == Some(session.id.as_str()),
+        has_tab: context
+            .tabs
+            .sessions()
+            .contains(&SessionRef::on(context.host.clone(), &session.id)),
         status_off: match kind {
             SessionKind::Shell => unset_tool_of(session, run, context.unset_tools),
             SessionKind::Agent => None,

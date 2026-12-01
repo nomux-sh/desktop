@@ -5,7 +5,7 @@ mod sample;
 
 use nomux_client::{AgentState, SessionState};
 use nomux_desktop_model::rail::{RailTile, TileKind, rail};
-use nomux_desktop_model::{GlyphState, ProjectView, Selection};
+use nomux_desktop_model::{GlyphState, HostId, ProjectView, Selection};
 
 fn find<'a>(tiles: &'a [RailTile], name: &str) -> &'a RailTile {
     search(tiles, name).unwrap_or_else(|| panic!("no tile {name}"))
@@ -35,7 +35,7 @@ fn labels_follow_the_rule_of_the_specification() {
     let host = sample::host(vec![], vec![]);
     let mut selection = Selection::default();
     for group in ["acme", "2019", "personal"] {
-        selection.toggle_group(group);
+        selection.toggle_group(&HostId::Local, group);
     }
     let tiles = rail(&host, &selection);
     let labels: Vec<(&str, &str)> = [
@@ -108,7 +108,7 @@ fn an_open_group_has_no_state_and_its_children_keep_their_state() {
         vec![sample::run("a", AgentState::Error)],
     );
     let mut selection = Selection::default();
-    selection.toggle_group("acme");
+    selection.toggle_group(&HostId::Local, "acme");
     let tiles = rail(&host, &selection);
     let acme = find(&tiles, "Acme");
     assert!(matches!(&acme.kind, TileKind::OpenGroup { initial, .. } if initial == "A"));
@@ -130,14 +130,18 @@ fn an_open_group_has_no_state_and_its_children_keep_their_state() {
 fn a_closed_group_that_holds_the_selected_project_is_selected() {
     let host = sample::host(vec![], vec![]);
     let mut selection = Selection::default();
-    selection.select_project(ProjectView::Project("shop".to_owned()), &host);
+    selection.select_project(
+        HostId::Local,
+        ProjectView::Project("shop".to_owned()),
+        &host,
+    );
     let closed = rail(&host, &selection);
     assert!(find(&closed, "Acme").selected);
-    selection.toggle_group("acme");
+    selection.toggle_group(&HostId::Local, "acme");
     let open = rail(&host, &selection);
     assert!(!find(&open, "Acme").selected);
     assert!(find(&open, "2019").selected);
-    selection.toggle_group("2019");
+    selection.toggle_group(&HostId::Local, "2019");
     let both_open = rail(&host, &selection);
     assert!(find(&both_open, "acme-shop-2019").selected);
 }

@@ -9,7 +9,7 @@ use nomux_client::{
     AgentRun, AgentState, AgentStatus, AgentTree, ChildWork, Node, NodeKind, Session, SessionState,
     StatusSource, Workspace, WorkspaceTree,
 };
-use nomux_desktop_model::HostState;
+use nomux_desktop_model::{HostId, HostState, Hosts};
 
 pub(crate) fn group(id: &str, parent: Option<&str>, name: &str) -> Node {
     Node {
@@ -111,7 +111,21 @@ pub(crate) fn child(name: &str, state: AgentState) -> ChildWork {
 
 /// The sample host: sessions in acme-web, one in acme-mobile, none in the
 /// other Projects.
-pub(crate) fn host(sessions: Vec<Session>, runs: Vec<AgentRun>) -> HostState {
+/// The local host with `sessions` and `runs`, as the only host.
+pub(crate) fn host(sessions: Vec<Session>, runs: Vec<AgentRun>) -> Hosts {
+    local(host_state(sessions, runs))
+}
+
+/// The local host with `state`, as the only host.
+pub(crate) fn local(state: HostState) -> Hosts {
+    let mut hosts = Hosts::default();
+    let entry = hosts.get_mut(&HostId::Local).expect("the local host");
+    entry.state = state;
+    entry.loaded = true;
+    hosts
+}
+
+pub(crate) fn host_state(sessions: Vec<Session>, runs: Vec<AgentRun>) -> HostState {
     let mut host = HostState::default();
     host.set_workspace(workspace());
     host.set_sessions(sessions);

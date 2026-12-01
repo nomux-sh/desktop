@@ -16,9 +16,9 @@ use gpui::{
     IntoElement, MouseButton, ParentElement, Pixels, Render, StatefulInteractiveElement,
     StyleRefinement, Styled, Window, div,
 };
-use nomux_desktop_model::GlyphState;
 use nomux_desktop_model::menu::MenuTarget;
 use nomux_desktop_model::sidebar::{SessionKind, SessionRow, SidebarContent, WorktreeRow};
+use nomux_desktop_model::{GlyphState, SessionRef};
 use nomux_desktop_theme::{ColorToken, DesktopTheme, LengthToken, TextStyle};
 
 use crate::glyph::{Mark, mark};
@@ -63,7 +63,7 @@ pub struct SidebarView {
     tree: Vec<TreeItem>,
     /// The rows of the attention list, below the header.
     attention: Vec<Entity<SessionRowView>>,
-    on_row: ClickHandler<String>,
+    on_row: ClickHandler<SessionRef>,
     on_worktree: ClickHandler<String>,
     on_new_session: ClickHandler<()>,
     on_context: ContextHandler,
@@ -75,7 +75,7 @@ impl SidebarView {
     #[must_use]
     pub fn new(
         theme: DesktopTheme,
-        on_row: ClickHandler<String>,
+        on_row: ClickHandler<SessionRef>,
         on_new_session: ClickHandler<()>,
         on_context: ContextHandler,
     ) -> Self {
@@ -166,8 +166,8 @@ impl SidebarView {
             &mut self.worktrees,
             new_rows,
             cx,
-            |view| &view.row.path,
-            |row| &row.path,
+            |view| view.row.path.clone(),
+            |row| row.path.clone(),
             |view, row, cx| view.set_row(row, cx),
             |row| WorktreeRowView::new(row.clone(), theme, handlers.clone()),
         )
@@ -196,8 +196,8 @@ impl SidebarView {
             views,
             new_rows,
             cx,
-            |view| &view.row.session_id,
-            |row| &row.session_id,
+            |view| view.row.session_ref(),
+            |row| row.session_ref(),
             |view, row, cx| view.set_row(row, cx),
             |row| SessionRowView::new(row.clone(), section, theme, handlers.clone()),
         )
@@ -332,12 +332,12 @@ fn cached_row<V: Render>(row: Entity<V>, height: Pixels) -> impl IntoElement {
 /// Gives `views` the views of `rows`, in sequence. A view that exists for
 /// the key of a row keeps its entity and gets the row; a missing view is
 /// made from the row. Returns `true` if the sequence of the views changed.
-fn sync_views<R, V: 'static>(
+fn sync_views<R, V: 'static, K: PartialEq>(
     views: &mut Vec<Entity<V>>,
     rows: &[R],
     cx: &mut Context<SidebarView>,
-    key_of_view: impl Fn(&V) -> &str,
-    key_of_row: impl Fn(&R) -> &str,
+    key_of_view: impl Fn(&V) -> K,
+    key_of_row: impl Fn(&R) -> K,
     update: impl Fn(&mut V, &R, &mut Context<V>),
     create: impl Fn(&R) -> V,
 ) -> bool {
@@ -409,7 +409,7 @@ pub struct SessionRowView {
 /// What a click on a row, and a right click on it, do.
 #[derive(Clone)]
 struct RowHandlers {
-    on_row: ClickHandler<String>,
+    on_row: ClickHandler<SessionRef>,
     on_context: ContextHandler,
     on_status_off: Option<ClickHandler<String>>,
 }
@@ -620,10 +620,10 @@ impl SidebarPainter<'_> {
         let space_2 = theme.length(LengthToken::Space2);
         let indent =
             metrics.padding - space_1 + theme.length(LengthToken::Space4) * f32::from(row.level);
-        let session_id = row.session_id.clone();
+        let session = row.session_ref();
         let on_row = handlers.on_row.clone();
         let context_target = MenuTarget::Session {
-            id: row.session_id.clone(),
+            session: session.clone(),
             has_tab: row.has_tab,
         };
         let on_context = handlers.on_context.clone();
@@ -643,7 +643,7 @@ impl SidebarPainter<'_> {
         };
         div()
             .id(gpui::ElementId::Name(
-                format!("{}-{}", section.prefix(), row.session_id).into(),
+                format!("{}-{}", section.prefix(), session.to_text()).into(),
             ))
             .flex()
             .flex_none()
@@ -659,7 +659,7 @@ impl SidebarPainter<'_> {
             .when(!row.selected, |row_box| {
                 row_box.hover(move |style| style.bg(hover))
             })
-            .on_click(move |_, window, cx| on_row(&session_id, window, cx))
+            .on_click(move |_, window, cx| on_row(&session, window, cx))
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 on_context(&(context_target.clone(), event.position), window, cx);
             })
@@ -694,6 +694,7 @@ impl SidebarPainter<'_> {
         let path = row.path.clone();
         let on_toggle = handlers.on_toggle.clone();
         let context_target = MenuTarget::Worktree {
+            host: row.host.clone(),
             path: row.path.clone(),
         };
         let on_context = handlers.on_context.clone();

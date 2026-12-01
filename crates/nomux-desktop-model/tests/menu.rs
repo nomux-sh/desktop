@@ -5,6 +5,14 @@ mod sample;
 use nomux_desktop_model::menu::{
     KILL_DETAIL, MenuCommand, MenuTarget, entries, kill_question, project_entries,
 };
+use nomux_desktop_model::{HostId, ProjectRef, SessionRef};
+
+fn project(id: &str) -> ProjectRef {
+    ProjectRef {
+        host: HostId::Local,
+        id: id.to_owned(),
+    }
+}
 
 fn commands(target: &MenuTarget) -> Vec<MenuCommand> {
     entries(target)
@@ -16,24 +24,24 @@ fn commands(target: &MenuTarget) -> Vec<MenuCommand> {
 #[test]
 fn a_row_with_a_tab_can_close_it_and_a_row_without_one_cannot() {
     let with_tab = MenuTarget::Session {
-        id: "a".to_owned(),
+        session: SessionRef::local("a"),
         has_tab: true,
     };
     assert_eq!(
         commands(&with_tab),
         [
-            MenuCommand::OpenInTab("a".to_owned()),
-            MenuCommand::RenameSession("a".to_owned()),
-            MenuCommand::CloseTab("a".to_owned()),
-            MenuCommand::KillSession("a".to_owned()),
+            MenuCommand::OpenInTab(SessionRef::local("a")),
+            MenuCommand::RenameSession(SessionRef::local("a")),
+            MenuCommand::CloseTab(SessionRef::local("a")),
+            MenuCommand::KillSession(SessionRef::local("a")),
         ]
     );
     let without_tab = MenuTarget::Session {
-        id: "a".to_owned(),
+        session: SessionRef::local("a"),
         has_tab: false,
     };
     assert!(
-        !commands(&without_tab).contains(&MenuCommand::CloseTab("a".to_owned())),
+        !commands(&without_tab).contains(&MenuCommand::CloseTab(SessionRef::local("a"))),
         "a row without a tab has nothing to close"
     );
 }
@@ -41,7 +49,7 @@ fn a_row_with_a_tab_can_close_it_and_a_row_without_one_cannot() {
 #[test]
 fn only_the_kill_choice_is_destructive_and_it_says_that_it_asks() {
     let target = MenuTarget::Session {
-        id: "a".to_owned(),
+        session: SessionRef::local("a"),
         has_tab: true,
     };
     let destructive: Vec<String> = entries(&target)
@@ -55,28 +63,29 @@ fn only_the_kill_choice_is_destructive_and_it_says_that_it_asks() {
 #[test]
 fn a_tab_offers_close_others_only_when_there_are_other_tabs() {
     let one = MenuTarget::Tab {
-        id: "a".to_owned(),
+        session: SessionRef::local("a"),
         tab_count: 1,
     };
-    assert_eq!(commands(&one), [MenuCommand::CloseTab("a".to_owned())]);
+    assert_eq!(
+        commands(&one),
+        [MenuCommand::CloseTab(SessionRef::local("a"))]
+    );
     let three = MenuTarget::Tab {
-        id: "a".to_owned(),
+        session: SessionRef::local("a"),
         tab_count: 3,
     };
     assert_eq!(
         commands(&three),
         [
-            MenuCommand::CloseTab("a".to_owned()),
-            MenuCommand::CloseOtherTabs("a".to_owned()),
+            MenuCommand::CloseTab(SessionRef::local("a")),
+            MenuCommand::CloseOtherTabs(SessionRef::local("a")),
         ]
     );
 }
 
 #[test]
 fn a_project_tile_starts_a_session_and_removes_the_project() {
-    let target = MenuTarget::Project {
-        id: "web".to_owned(),
-    };
+    let target = MenuTarget::Project(project("web"));
     let labels: Vec<String> = entries(&target)
         .into_iter()
         .map(|entry| entry.label)
@@ -85,8 +94,8 @@ fn a_project_tile_starts_a_session_and_removes_the_project() {
     assert_eq!(
         commands(&target),
         [
-            MenuCommand::NewSessionInProject("web".to_owned()),
-            MenuCommand::RemoveProject("web".to_owned()),
+            MenuCommand::NewSessionInProject(project("web")),
+            MenuCommand::RemoveProject(project("web")),
         ]
     );
 }
@@ -113,7 +122,7 @@ fn the_list_of_projects_has_each_project_and_no_group_in_the_sequence_of_the_tre
     let first = project_entries(&host).remove(0);
     assert_eq!(
         first.command,
-        MenuCommand::NewSessionInProject("web".to_owned())
+        MenuCommand::NewSessionInProject(project("web"))
     );
 }
 

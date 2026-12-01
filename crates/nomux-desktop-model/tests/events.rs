@@ -16,7 +16,7 @@ fn event(body: EventBody) -> HostEvent {
 
 #[test]
 fn a_run_of_an_unknown_session_loads_the_sessions_again() {
-    let mut host = sample::host(
+    let mut host = sample::host_state(
         vec![sample::session(
             "a",
             "/home/user/acme-web",
@@ -47,7 +47,7 @@ fn a_run_of_an_unknown_session_loads_the_sessions_again() {
 #[test]
 fn a_removed_run_loads_the_sessions_again_and_clears_the_state() {
     let session = sample::session("a", "/home/user/acme-web", "bash", SessionState::Running);
-    let mut host = sample::host(
+    let mut host = sample::host_state(
         vec![session.clone()],
         vec![sample::run("a", AgentState::NeedsYou(None))],
     );
@@ -64,7 +64,7 @@ fn a_removed_run_loads_the_sessions_again_and_clears_the_state() {
 
 #[test]
 fn a_missed_workspace_change_loads_the_tree_again() {
-    let mut host = sample::host(vec![], vec![]);
+    let mut host = sample::host_state(vec![], vec![]);
     let rename = WorkspaceChange::Renamed {
         id: "web".to_owned(),
         name: "storefront".to_owned(),
@@ -97,6 +97,6 @@ fn a_missed_workspace_change_loads_the_tree_again() {
 
 #[test]
 fn a_snapshot_loads_everything_again() {
-    let mut host = sample::host(vec![], vec![]);
+    let mut host = sample::host_state(vec![], vec![]);
     assert_eq!(host.apply_event(&event(EventBody::Snapshot)), Reload::ALL);
 }

@@ -11,7 +11,7 @@ use nomux_desktop_model::notification::{NoticeKind, NotificationSettings, Notifi
 const START_MS: u64 = 1_000_000;
 
 fn host() -> HostState {
-    sample::host(
+    sample::host_state(
         vec![
             sample::session("a", "/home/user/acme-web", "claude", SessionState::Running),
             sample::session("b", "/home/user/acme-web", "claude", SessionState::Running),

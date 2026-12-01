@@ -99,6 +99,17 @@ The wake of the system is found by the clock: the thread checks it each second, 
 
 While the link is down, the window keeps the last screen under a dimming, and the card of `card.rs` says the reason and that keys are not sent. The terminals drop the attach and the keys (`TerminalTab::set_link`). After `Connected`, each terminal attaches again, and shows the current screen from the redraw of the daemon. The tabs and the selection stay.
 
+## Remote hosts
+
+The user adds a host with "Add Host..." (File menu, Cmd-Shift-O on macOS, Ctrl-Alt-O on Linux). The dialog asks for an SSH destination, as `ssh` takes it: `user@host`, a `Host` name of `~/.ssh/config`, or `ssh://user@host:port`. The button "Add and install if needed" is the consent: only after it, the client connects and, if the nomux programs of its version are not on the host, copies them to `~/.nomux/bin` on the host (`Host::connect_ssh` of `nomux-client`). A saved host connects again at each start without a question.
+
+- **One thread for each host.** `HostConnection::start_remote` starts a connection thread with its own `DaemonLink` (`host_link.rs`), the same type as the local host uses. A host that does not answer delays no other host. `Connections` maps a `HostId` to its thread.
+- **Model.** `Hosts` (`nomux-desktop-model`) holds one `HostEntry` for each host: its `HostState` and its `Link`. `HostId` is `Local` or the SSH destination. A session, a tab and an attention entry are a `SessionRef` (host and session identifier), a Project is a `ProjectRef`. The attention list orders the sessions of all hosts together.
+- **Retries.** A failure of the network or of the daemon makes the link `Down`, and the retries of [A lost connection](#a-lost-connection) apply. An unknown host key, a changed host key, a refused key and an SSH configuration that nomux does not support make the link `Blocked`: the same attempt gives the same result, thus the client tries again only after the button "Try again". The card shows the text of the client library. nomux stores no password and never enables agent forwarding. The client writes no `known_hosts` file: for an unknown key, the card shows the fingerprint and the `ssh` command that adds the key.
+- **Rail.** When a remote host exists, a quiet label with the name of the host comes above its tiles. A right click on the label of a remote host offers "Remove host...", which asks first. No session ends.
+- **State file.** `hosts` in the state directory of the tabs has one SSH destination for each line, and nothing else. A line of `tabs` for a session of a remote host has the destination, a tab character and the session identifier. A line without a destination is a local session, thus an earlier file stays valid.
+- **Not built yet.** A Project on a remote host is not added from the window: the dialog of the system shows the folders of this computer. The sessions of a remote host without a Project show in "No project". A version card with an install and an update button needs a probe without install in `nomux-client`.
+
 ## Menus and dialogs
 
 - **Menu bar.** `app_menu.rs` installs the menus of macOS with `App::set_menus`: nomux (About, Settings..., Hide, Quit), File, Edit, View, Window and Help. Each item is an action. The menu shows the keys of the bindings that exist when it is installed, thus `bind_keys` runs first. GPUI disables an item when no element in the focus path handles its action: Copy and Select All are active when a terminal has the focus. Linux has the same actions and keys (Ctrl-Shift-Q quits), and no menu bar.
